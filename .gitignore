@@ -1,0 +1,24 @@
+# Secrets and machine-specific files — never commit
+app/config.php
+database/local-setup.sql
+.env*
+
+# Logs
+app/sessions/
+app/logs/*
+!app/logs/.htaccess
+*.log
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+
+# Build output for upload
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/

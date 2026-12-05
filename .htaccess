@@ -1,0 +1,5 @@
+# This project folder sits inside XAMPP's web folder (htdocs).
+# Block all web access to it: it contains secrets (app/config.php, database/local-setup.sql) and .git.
+# Development uses scripts/start-dev.ps1 (PHP's own server + Next.js), not Apache.
+# This file is NOT uploaded to cPanel (build-deploy.ps1 packages only the needed folders).
+Require all denied
