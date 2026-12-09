@@ -11,7 +11,7 @@ It sits inside XAMPP's web folder, so the root `.htaccess` blocks all Apache acc
 
 ## Status (2026-12-05)
 
-Version 1 is built and tested locally. It is **not yet in daily use and not yet online**, and **nothing is committed to Git yet**.
+Version 1 is built and tested locally. It is **not yet in daily use and not yet online**. Code is on GitHub: https://github.com/Geethamal/OnePoint-Solutions-POS (branch `main`, first commit 2026-12-05).
 
 | Area | State |
 |---|---|
@@ -124,6 +124,7 @@ print-pos/
 - **Login lockout:** 5 failures per username or 20 per IP within 15 minutes → refused for 15 minutes.
 - **Errors:** never displayed on the live site; logged to `app/logs/` (web access denied).
 - **Transport and headers:** HTTPS forced, HSTS, CSP, nosniff and frame-deny in `frontend/public/.htaccess`.
+- **CSP inline scripts:** no `'unsafe-inline'` for scripts. `build-deploy.ps1` runs `scripts/csp-hashes.php`, which fills the `__SCRIPT_HASHES__` placeholder with SHA-256 hashes of every inline script in the build (43 across 15 pages on 2026-12-09) and stops the build on inline event handlers (`on...=`) or `javascript:` links. Always deploy from `build-deploy.ps1`, never a plain `npm run build`. Styles keep `'unsafe-inline'`. Verified in Chrome: all pages work and an injected script is refused.
 
 ## Known limits
 
@@ -139,7 +140,7 @@ print-pos/
 1. Log in at http://localhost:3000 as `geethamal`. **Change the password** before going online, because it was written in a chat (Settings → Staff accounts → Reset password).
 2. In Settings, enter real prices and numbering 118 / 109. Check the shop details (tagline spelled "Stationery").
 3. Make a few test invoices and quotations, and print on the real A4 printer and the receipt printer.
-4. Ask Claude to make the **first Git commit** (nothing is committed yet).
+4. After each change, ask Claude to commit and push to GitHub.
 
 **Going online**
 5. Follow `docs/DEPLOY.md`: PHP version, AutoSSL, database and user (data rights only), import the schema, `config.php` in `~/pos-app`, upload the two zips, create the admin from cPanel Terminal.
@@ -156,7 +157,8 @@ Job tracking (received → design → proof → print → ready → delivered), 
 
 ## Working conventions
 
-- Commit to Git after each working feature, without committing secrets (`config.php`, `local-setup.sql`).
+- Commit to Git after each working feature (and push when the owner asks), without committing secrets (`config.php`, `local-setup.sql`). Scan staged files for passwords before committing.
+- If a push fails with "curl 55 Connection was reset", retry with `git -c http.version=HTTP/1.1 push`.
 - Add or extend tests in `tests/pricing_test.php` for any money logic change.
 - Never run `tests/api_test.php` against the real database.
 - Keep this file updated when decisions change.

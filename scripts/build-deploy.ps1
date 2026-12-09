@@ -20,6 +20,10 @@ npm run build
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Website build failed." }
 Pop-Location
 
+Write-Host "Locking inline scripts (CSP fingerprints)..." -ForegroundColor Cyan
+& "C:\xampp\php\php.exe" "$root\scripts\csp-hashes.php" "$root\frontend\out"
+if ($LASTEXITCODE -ne 0) { throw "CSP check failed - not packaging." }
+
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force "$dist\public_html\api", "$dist\pos-app" | Out-Null
 
