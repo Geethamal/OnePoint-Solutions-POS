@@ -1,12 +1,36 @@
+"use client";
+
+import { useState } from "react";
 import { dmyTime, money } from "@/lib/format";
+import { LOGO_SRC } from "@/lib/brand";
 import type { Doc, Shop } from "@/lib/types";
 
 /** 80 mm thermal receipt for quick counter sales. Only visible when printing. */
 export function PrintReceipt({ doc, shop }: { doc: Doc; shop: Shop }) {
   const row = "flex justify-between gap-2";
+  const [hasLogo, setHasLogo] = useState(true);
   return (
     <div className="print-receipt text-black" style={{ width: "72mm", margin: "0 auto", fontSize: "9pt", fontFamily: "Arial, sans-serif", padding: "2mm 0" }}>
       <div className="text-center">
+        {hasLogo && (
+          <>
+            {/* Thermal printers print black only, and light colours (the yellow) would fade away.
+                This filter turns every coloured part of the logo solid black and keeps white as white. */}
+            <svg width="0" height="0" className="absolute" aria-hidden>
+              <filter id="receipt-logo-bw" colorInterpolationFilters="sRGB">
+                <feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0" />
+                <feComponentTransfer>
+                  <feFuncR type="discrete" tableValues="0 0 0 0 0 0 0 0 0 1" />
+                  <feFuncG type="discrete" tableValues="0 0 0 0 0 0 0 0 0 1" />
+                  <feFuncB type="discrete" tableValues="0 0 0 0 0 0 0 0 0 1" />
+                </feComponentTransfer>
+              </filter>
+            </svg>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={LOGO_SRC} alt="" onError={() => setHasLogo(false)}
+              style={{ height: "18mm", width: "auto", margin: "0 auto 1.5mm", filter: "url(#receipt-logo-bw)" }} />
+          </>
+        )}
         <div className="font-bold" style={{ fontSize: "12pt" }}>{shop.name}</div>
         {shop.address && <div>{shop.address}</div>}
         {shop.phone && <div>{shop.phone}</div>}
