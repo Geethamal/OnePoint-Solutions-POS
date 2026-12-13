@@ -20,6 +20,10 @@ npm run build
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Website build failed." }
 Pop-Location
 
+Write-Host "Fixing page prefetch file names (Windows build)..." -ForegroundColor Cyan
+& "C:\xampp\php\php.exe" "$root\scripts\fix-prefetch-files.php" "$root\frontend\out"
+if ($LASTEXITCODE -ne 0) { throw "Prefetch file fix failed - not packaging." }
+
 Write-Host "Locking inline scripts (CSP fingerprints)..." -ForegroundColor Cyan
 & "C:\xampp\php\php.exe" "$root\scripts\csp-hashes.php" "$root\frontend\out"
 if ($LASTEXITCODE -ne 0) { throw "CSP check failed - not packaging." }

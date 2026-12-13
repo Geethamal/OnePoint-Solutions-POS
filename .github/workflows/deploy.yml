@@ -1,0 +1,108 @@
+# Test, build and upload the POS to cPanel on every push to main.
+# Nothing is uploaded unless every check passes.
+#
+# Needs these GitHub secrets (Settings -> Secrets and variables -> Actions), see docs/DEPLOY.md:
+#   FTP_SERVER          FTP server name from cPanel (e.g. server123.hostingcompany.com)
+#   FTP_SITE_USER       FTP account whose folder is the website folder
+#   FTP_SITE_PASSWORD
+#   FTP_APP_USER        FTP account whose folder is ~/pos-app
+#   FTP_APP_PASSWORD
+#
+# Never uploaded: config.php, logs, sessions (they live only on the server).
+# Database changes (new database/*.sql files) are NOT applied automatically: import them in phpMyAdmin first.
+
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: read
+
+# Never run two uploads at the same time; a newer push waits for the running one.
+concurrency:
+  group: deploy-live
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          coverage: none
+
+      - name: Money tests
+        run: php tests/pricing_test.php
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install website packages
+        working-directory: frontend
+        run: npm ci
+
+      - name: Type check and lint
+        working-directory: frontend
+        run: |
+          npx tsc --noEmit
+          npx eslint .
+
+      - name: Build website
+        working-directory: frontend
+        run: npm run build
+
+      - name: Fix prefetch file names and lock inline scripts (CSP)
+        run: |
+          php scripts/fix-prefetch-files.php frontend/out
+          php scripts/csp-hashes.php frontend/out
+
+      - name: Package files
+        run: |
+          set -euo pipefail
+          mkdir -p dist/public_html/api dist/pos-app
+          cp -a frontend/out/. dist/public_html/
+          cp api/index.php api/.htaccess dist/public_html/api/
+          cp -a app/. dist/pos-app/
+          rm -rf dist/pos-app/sessions
+          find dist/pos-app/logs -type f ! -name .htaccess -delete
+          if [ -e dist/pos-app/config.php ]; then echo "config.php must not be uploaded!"; exit 1; fi
+          if grep -q "__SCRIPT_HASHES__" dist/public_html/.htaccess; then echo "CSP hashes missing!"; exit 1; fi
+
+      - name: Upload website
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_SITE_USER }}
+          password: ${{ secrets.FTP_SITE_PASSWORD }}
+          protocol: ftps
+          local-dir: ./dist/public_html/
+          server-dir: ./
+
+      - name: Upload PHP code
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_APP_USER }}
+          password: ${{ secrets.FTP_APP_PASSWORD }}
+          protocol: ftps
+          local-dir: ./dist/pos-app/
+          server-dir: ./
+          exclude: |
+            **/.git*
+            **/.git*/**
+            config.php
+            logs/**
+            sessions/**

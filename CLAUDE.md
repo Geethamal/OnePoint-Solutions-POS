@@ -26,7 +26,7 @@ Version 1 is built and tested locally. It is **not yet in daily use and not yet 
 | First admin | Created: username **`geethamal`** (login is case-insensitive) |
 | Branding | Done: logo at `frontend/public/logo.png` (trimmed, 640 px) shown on login page, menu, browser tab and A4 documents; app name "OnePoint Solutions" in `frontend/lib/brand.ts`; shop details saved in Settings |
 | Owner setup in Settings | Not done yet: real prices, numbering (118 / 109) |
-| Online (cPanel) | Not done yet: see `docs/DEPLOY.md` |
+| Online (cPanel) | Live since 2026-12-10 at onepointsolutionspos.vortexdigitallabs.org (website folder `~/onepointsolutionspos.vortexdigitallabs.org`, PHP in `~/pos-app`). Admin `geethamal` added by SQL. Auto-deploy: `.github/workflows/deploy.yml` (FTPS, two folder-limited FTP accounts, GitHub secrets); needs the one-time setup in `docs/DEPLOY.md` |
 
 Verified: 60 pricing tests and 47 end-to-end API tests (including expenses, leaflets and typed totals) pass (API tests were run on a throwaway test database). The frontend type-check, lint and production build are clean. The A4 invoice and quotation were printed to PDF and match the owner's samples, one page each.
 
@@ -69,7 +69,10 @@ print-pos/
                             004_total_price.sql adds price_by + show_unit_price to lines
                             (+ local-setup.sql: SECRET, git-ignored). New DB changes = new numbered file, applied in order.
   tests/               pricing_test.php (money logic), api_test.php (end-to-end; TEST DATABASE ONLY)
-  scripts/             start-dev.ps1, build-deploy.ps1 (makes dist/public_html.zip + dist/pos-app.zip)
+  scripts/             start-dev.ps1, build-deploy.ps1 (makes dist/public_html.zip + dist/pos-app.zip),
+                       fix-prefetch-files.php (Next.js Windows bug: nested __next.* folders → flat names, else 404),
+                       make-password-sql.php (SQL to set a password in phpMyAdmin when there is no Terminal)
+  .github/workflows/   deploy.yml: on push to main → tests, build, FTPS upload (never config.php/logs/sessions)
   docs/DEPLOY.md       cPanel setup, step by step
 ```
 
@@ -79,7 +82,8 @@ print-pos/
 - Money tests: `C:\xampp\php\php.exe tests\pricing_test.php`
 - API tests: ONLY against a separate test server on port **8001**, started with `POS_CONFIG_FILE` pointing to a test-database config. The script refuses any other port; the real system uses 8000. (On 2026-12-05 a run accidentally hit the real system on 8000 and left 3 failed-login log entries for `admin`/`cashier`; nothing else changed.)
 - Frontend checks (in `frontend\`): `npx tsc --noEmit`, `npx eslint .`, `npm run build`
-- Package for cPanel: `powershell -ExecutionPolicy Bypass -File scripts\build-deploy.ps1`
+- Package for cPanel (manual fallback): `powershell -ExecutionPolicy Bypass -File scripts\build-deploy.ps1`
+- Deploy normally: push to `main` (GitHub Actions). New `database/*.sql` files must be imported in phpMyAdmin first.
 - Add a staff account: `C:\xampp\php\php.exe app\cli\create-user.php <username> <admin|cashier>`
 
 ## Key decisions
