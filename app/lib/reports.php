@@ -67,7 +67,7 @@ function sales_report(): array
     $byMethod = $run(
         "SELECT pm.method, COUNT(*) AS count, SUM(pm.amount_cents) AS total_cents
          FROM payments pm JOIN documents d ON d.id = pm.document_id
-         WHERE d.status <> 'void' AND pm.created_at >= ? AND pm.created_at < ? + INTERVAL 1 DAY
+         WHERE d.status <> 'void' AND pm.undone_at IS NULL AND pm.created_at >= ? AND pm.created_at < ? + INTERVAL 1 DAY
          GROUP BY pm.method ORDER BY pm.method",
         $p
     );

@@ -52,12 +52,15 @@ function routes(): array
         ['POST', '/invoices/old', fn () => enter_old_document('invoice', body(), require_admin())],
         ['GET',  '/invoices/{id}', function (int $id) { require_login(); return get_document('invoice', $id); }],
         ['POST', '/invoices/{id}/payments', fn (int $id) => add_payment($id, body(), require_login())],
+        ['POST', '/invoices/{id}/unpaid', fn (int $id) => mark_unpaid($id, body(), require_admin())],
+        ['POST', '/payments/{id}/undo', fn (int $id) => undo_payment($id, body(), require_admin())],
         ['POST', '/invoices/{id}/void', fn (int $id) => void_invoice($id, body(), require_admin())],
 
         ['GET',  '/quotations', function () { require_login(); return list_documents('quotation'); }],
         ['POST', '/quotations', fn () => create_quotation(body(), require_login())],
         ['POST', '/quotations/old', fn () => enter_old_document('quotation', body(), require_admin())],
         ['GET',  '/quotations/{id}', function (int $id) { require_login(); return get_document('quotation', $id); }],
+        ['POST', '/quotations/{id}/link', fn (int $id) => link_quotation($id, body(), require_admin())],
         ['POST', '/quotations/{id}/convert', fn (int $id) => convert_quotation($id, body(), require_login())],
 
         // --- Inventory ---

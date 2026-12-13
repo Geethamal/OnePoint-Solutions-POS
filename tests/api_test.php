@@ -324,6 +324,70 @@ check('semicolon CSV (Excel regional) is read', $s === 200 && $chk['error_count'
 [$s] = $admin->call('POST', '/documents/import', ['csv' => "type,number,colour\ninvoice,1,red\n", 'dry_run' => true]);
 check('unknown columns refused (422)', $s === 422);
 
+echo "Paid status (admin)\n";
+$yesterday = date('Y-m-d', strtotime('-1 day'));
+[$s, $rMid] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");   // includes the old invoice's 1,250.00 bank payment
+[$s] = $cash->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 125000, 'payment_method' => 'cash', 'paid_on' => $yesterday]);
+check('cashier cannot record a payment on an earlier date (403)', $s === 403);
+[$s] = $admin->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 125000, 'payment_method' => 'cash', 'paid_on' => $d5]);
+check('payment before the invoice date is refused (422)', $s === 422);
+[$s, $mp] = $admin->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 125000, 'payment_method' => 'cash', 'paid_on' => $yesterday]);
+$lastPay = end($mp['payments']);
+check('mark as paid on a past date: paid, payment dated that day', $s === 200 && $mp['status'] === 'paid'
+    && str_starts_with($lastPay['created_at'] ?? '', $yesterday), $mp);
+[$s] = $cash->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => 'Mistake']);
+check('cashier cannot mark as unpaid (403)', $s === 403);
+[$s] = $admin->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => '']);
+check('mark as unpaid needs a reason (422)', $s === 422);
+[$s, $un] = $admin->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => 'Recorded by mistake']);
+check('mark as unpaid: unpaid, nothing paid, payments kept but undone', $s === 200 && $un['status'] === 'unpaid'
+    && $un['paid_cents'] === 0 && count($un['payments']) === 2
+    && count(array_filter($un['payments'], fn ($p) => $p['undone_at'] !== null)) === 2, $un);
+[$s] = $admin->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => 'Again']);
+check('mark as unpaid with no payments left is refused (409)', $s === 409);
+[$s, $r] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");
+check('undone payments no longer count in the report', $s === 200 && $bankOn($rMid) - $bankOn($r) === 125000, [$r['payments'] ?? $r, $rMid['payments'] ?? null]);
+[$s, $pd] = $admin->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 250000, 'payment_method' => 'card']);
+$payId = end($pd['payments'])['id'] ?? 0;
+[$s] = $cash->call('POST', "/payments/$payId/undo", ['reason' => 'Wrong card']);
+check('cashier cannot undo a payment (403)', $s === 403);
+[$s, $ud] = $admin->call('POST', "/payments/$payId/undo", ['reason' => 'Wrong card']);
+check('undo one payment: back to unpaid, balance 2,500.00', $s === 200 && $ud['status'] === 'unpaid' && $ud['balance_cents'] === 250000, $ud);
+[$s] = $admin->call('POST', "/payments/$payId/undo", ['reason' => 'Twice']);
+check('the same payment cannot be undone twice (409)', $s === 409);
+
+echo "Quotation to invoice (admin)\n";
+[$s, $cq] = $cash->call('POST', '/quotations', ['lines' => [$oldLine]]);
+[$s, $ci] = $cash->call('POST', "/quotations/{$cq['id']}/convert", []);
+check('cashier converts a quotation (next number, today)', $s === 200 && $ci['quotation_id'] === $cq['id']
+    && $ci['entered_at'] === null, $ci);
+[$s, $cq2] = $cash->call('POST', '/quotations', ['lines' => [$oldLine]]);
+[$s] = $cash->call('POST', "/quotations/{$cq2['id']}/convert", ['number' => $high + 200, 'date' => $today]);
+check('cashier cannot choose the invoice number (403)', $s === 403);
+[$s] = $admin->call('POST', "/quotations/{$oq['id']}/convert", ['number' => $high, 'date' => $d3]);
+check('convert with a number already used is refused (422)', $s === 422);
+[$s] = $admin->call('POST', "/quotations/{$oq['id']}/convert", ['number' => $high + 200, 'date' => date('Y-m-d', strtotime("$d5 -1 day"))]);
+check('invoice date before the quotation date is refused (422)', $s === 422);
+[$s, $oc] = $admin->call('POST', "/quotations/{$oq['id']}/convert", ['number' => $high + 200, 'date' => $d3,
+    'paid_cents' => 250000, 'payment_method' => 'cash']);
+check('admin converts an old quotation with the paper bill number and date', $s === 200
+    && $oc['number'] === str_pad((string) ($high + 200), 5, '0', STR_PAD_LEFT) && str_starts_with($oc['created_at'], $d3)
+    && $oc['entered_at'] !== null && $oc['status'] === 'paid' && str_starts_with($oc['payments'][0]['created_at'], $d3), $oc);
+
+[$s, $qs] = $admin->call('GET', '/quotations?q=' . str_pad((string) $q1, 5, '0', STR_PAD_LEFT));
+$q1Id = $qs[0]['id'] ?? 0;
+[$s] = $cash->call('POST', "/quotations/$q1Id/link", ['invoice_number' => $i1]);
+check('cashier cannot link a quotation (403)', $s === 403);
+[$s] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => 9_999_999]);
+check('link to an invoice that is not in the system is refused (422)', $s === 422);
+[$s] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => (int) $ci['number']]);
+check('link to an invoice already linked to another quotation is refused (422)', $s === 422);
+[$s, $lk] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => $i1]);
+check('admin links an old quotation to its old invoice', $s === 200 && $lk['status'] === 'converted'
+    && $lk['invoice_number'] === str_pad((string) $i1, 5, '0', STR_PAD_LEFT), $lk);
+[$s] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => $i1]);
+check('a linked quotation cannot be linked again (409)', $s === 409);
+
 echo "Logout and lockout\n";
 $cash->call('POST', '/auth/logout');
 [$s] = $cash->call('GET', '/invoices');

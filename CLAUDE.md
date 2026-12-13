@@ -29,7 +29,7 @@ Version 1 is built and tested locally. It is **not yet in daily use and not yet 
 | Owner setup in Settings | Not done yet: real prices, numbering (118 / 109) |
 | Online (cPanel) | Live since 2026-12-10 at onepointsolutionspos.vortexdigitallabs.org (website folder `~/onepointsolutionspos.vortexdigitallabs.org`, PHP in `~/pos-app`). Admin `geethamal` added by SQL. Auto-deploy: `.github/workflows/deploy.yml` (FTPS, two folder-limited FTP accounts, GitHub secrets); needs the one-time setup in `docs/DEPLOY.md` |
 
-Verified: 78 pricing tests and 72 end-to-end API tests (including expenses, leaflets, typed totals, old bills and CSV import) pass (API tests were run on a throwaway test database). The frontend type-check, lint and production build are clean. The A4 invoice and quotation were printed to PDF and match the owner's samples, one page each.
+Verified: 78 pricing tests and 93 end-to-end API tests (including expenses, leaflets, typed totals, old bills, CSV import, paid status and quotation links) pass (API tests were run on a throwaway test database). The frontend type-check, lint and production build are clean. The A4 invoice and quotation were printed to PDF and match the owner's samples, one page each.
 
 ## Stack (decided by the owner; do not change or re-argue)
 
@@ -68,7 +68,8 @@ print-pos/
     cli/create-user.php  create a staff account from the command line
     config.php         SECRET, git-ignored (config.example.php is the template)
   database/001_schema.sql   all tables; 002_expenses.sql adds expenses; 003_leaflets.sql adds the leaflet line type;
-                            004_total_price.sql adds price_by + show_unit_price to lines; 005_old_documents.sql adds documents.entered_at
+                            004_total_price.sql adds price_by + show_unit_price to lines; 005_old_documents.sql adds documents.entered_at;
+                            006_payment_undo.sql adds payments.undone_at/undone_by/undo_reason
                             (+ local-setup.sql: SECRET, git-ignored). New DB changes = new numbered file, applied in order.
   tests/               pricing_test.php (money logic), api_test.php (end-to-end; TEST DATABASE ONLY)
   scripts/             start-dev.ps1, build-deploy.ps1 (makes dist/public_html.zip + dist/pos-app.zip),
@@ -102,6 +103,8 @@ print-pos/
   - Stock items: price from inventory, reduces stock.
 - All prices are set by an admin in Settings, never in code. The example prices show a warning until saved. When a new price group is added later (e.g. leaflets), a saved price list gets the example values for it until the admin saves again (`get_prices()` merges defaults).
 - Roles: **admin** does everything. **Cashier** makes invoices and quotations, takes payments, gives discounts (logged) and views stock. Only admins void invoices, change prices or settings, manage stock and users, and see reports.
+- Paid status (admin, 2026-12-13): payments can be dated earlier (not before the invoice date, not future; cashiers always today); "Mark as paid" = record the balance; "Mark as unpaid" / per-payment "Undo" need a reason, keep the payment row (undone_at) and recalculate paid_cents (`refresh_paid`). Reports ignore undone payments. Live DB needs `006_payment_undo.sql`.
+- Quotations (admin): "Link to existing invoice" marks an open quotation converted and links an existing, unlinked, non-void invoice; "Convert" can use the paper bill's invoice number/date (same number rules as old bills, date not before the quotation, no stock change).
 - Part payment is allowed: the invoice stays "unpaid" with a balance due, and payments can be recorded later. Card and bank payments cannot exceed the amount due. Change is only given for cash.
 - Expenses: amount = what was actually paid (unit price optional, auto-fills amount); categories are free text with suggestions; cashiers and admins can add, only admins void; no future dates.
 - Converting a quotation keeps the **quoted** prices, not today's prices.

@@ -16,7 +16,7 @@ cPanel → **MySQL® Databases**:
 2. Create a user, e.g. `posapp`, with a long random password (use the generator). Save it in your password manager.
 3. **Add user to database** → tick only **SELECT, INSERT, UPDATE, DELETE**. The app never needs more.
 
-cPanel → **phpMyAdmin** → select the database → **Import** → choose `database/001_schema.sql` → Go. Then import `database/002_expenses.sql`, `database/003_leaflets.sql`, `database/004_total_price.sql` and `database/005_old_documents.sql` the same way, in that order.
+cPanel → **phpMyAdmin** → select the database → **Import** → choose `database/001_schema.sql` → Go. Then import `database/002_expenses.sql`, `database/003_leaflets.sql`, `database/004_total_price.sql`, `database/005_old_documents.sql` and `database/006_payment_undo.sql` the same way, in that order.
 
 ## 4. Create the config file on the server
 cPanel → **File Manager**. In your home folder (the one that *contains* `public_html`, not inside it):

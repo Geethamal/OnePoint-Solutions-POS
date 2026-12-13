@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { dmy, dmyTime, parseMoney, rs } from "@/lib/format";
+import { dmy, dmyTime, isoDate, parseMoney, rs } from "@/lib/format";
 import type { Doc, DocType } from "@/lib/types";
 import { useSettings } from "@/lib/useSettings";
 import { Choice } from "./Choice";
@@ -38,7 +38,13 @@ export function DocumentView({ type }: { type: DocType }) {
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [error, setError] = useState("");
-  const [panel, setPanel] = useState<"none" | "pay" | "void" | "convert">("none");
+  const [panel, setPanel] = useState<"none" | "pay" | "void" | "convert" | "unpaid" | "undo" | "link">("none");
+  const [paidOn, setPaidOn] = useState(() => isoDate());
+  const [undoId, setUndoId] = useState<number | null>(null);
+  const [useOld, setUseOld] = useState(false);
+  const [oldNo, setOldNo] = useState("");
+  const [oldDate, setOldDate] = useState(() => isoDate());
+  const [linkNo, setLinkNo] = useState("");
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<"cash" | "card" | "bank">("cash");
   const [reason, setReason] = useState("");
@@ -76,7 +82,11 @@ export function DocumentView({ type }: { type: DocType }) {
 
   const recordPayment = () =>
     run(async () => {
-      const d = await api.post<Doc>(`/invoices/${id}/payments`, { amount_cents: amountCents, payment_method: method });
+      const d = await api.post<Doc>(`/invoices/${id}/payments`, {
+        amount_cents: amountCents,
+        payment_method: method,
+        paid_on: user?.role === "admin" ? paidOn : undefined,
+      });
       setDoc(d);
       setChangeDue(d.change_due_cents ?? 0);
     });
@@ -86,11 +96,27 @@ export function DocumentView({ type }: { type: DocType }) {
       setDoc(await api.post<Doc>(`/invoices/${id}/void`, { reason }));
     });
 
+  const markUnpaid = () =>
+    run(async () => {
+      setDoc(await api.post<Doc>(`/invoices/${id}/unpaid`, { reason }));
+    });
+
+  const undoPayment = () =>
+    run(async () => {
+      setDoc(await api.post<Doc>(`/payments/${undoId}/undo`, { reason }));
+    });
+
+  const linkInvoice = () =>
+    run(async () => {
+      setDoc(await api.post<Doc>(`/quotations/${id}/link`, { invoice_number: Number(linkNo) }));
+    });
+
   const convert = () =>
     run(async () => {
       const inv = await api.post<Doc>(`/quotations/${id}/convert`, {
         paid_cents: amount.trim() === "" ? 0 : amountCents,
         payment_method: amount.trim() === "" ? null : method,
+        ...(useOld ? { number: Number(oldNo), date: oldDate } : {}),
       });
       router.push(`/invoices/view?id=${inv.id}&new=1`);
     });
@@ -99,7 +125,14 @@ export function DocumentView({ type }: { type: DocType }) {
   if (!doc || !settings) return <p className="text-gray-500">Loading…</p>;
 
   const isInvoice = doc.type === "invoice";
+  const isAdmin = user?.role === "admin";
   const canPay = isInvoice && doc.status === "unpaid";
+  const activePayments = doc.payments.filter((p) => !p.undone_at);
+  const openPanel = (p: typeof panel) => {
+    setActionError("");
+    setReason("");
+    setPanel(p);
+  };
 
   return (
     <div className="space-y-4">
@@ -109,10 +142,21 @@ export function DocumentView({ type }: { type: DocType }) {
         <div className="flex-1" />
         <button className="btn-primary" onClick={() => printAs("a4")}>Print A4</button>
         <button className="btn-secondary" onClick={() => printAs("receipt")}>Print receipt</button>
-        {canPay && <button className="btn-secondary" onClick={() => setPanel("pay")}>Record payment</button>}
-        {!isInvoice && doc.status === "open" && <button className="btn-secondary" onClick={() => setPanel("convert")}>Convert to invoice</button>}
-        {isInvoice && doc.status !== "void" && user?.role === "admin" && (
-          <button className="btn-secondary text-red-700" onClick={() => setPanel("void")}>Void</button>
+        {canPay && <button className="btn-secondary" onClick={() => openPanel("pay")}>Record payment</button>}
+        {canPay && isAdmin && (
+          <button className="btn-secondary" onClick={() => { openPanel("pay"); setAmount((doc.balance_cents / 100).toFixed(2)); }}>
+            Mark as paid
+          </button>
+        )}
+        {isInvoice && isAdmin && doc.status !== "void" && activePayments.length > 0 && (
+          <button className="btn-secondary" onClick={() => openPanel("unpaid")}>Mark as unpaid</button>
+        )}
+        {!isInvoice && doc.status === "open" && <button className="btn-secondary" onClick={() => openPanel("convert")}>Convert to invoice</button>}
+        {!isInvoice && doc.status === "open" && isAdmin && (
+          <button className="btn-secondary" onClick={() => openPanel("link")}>Link to existing invoice</button>
+        )}
+        {isInvoice && doc.status !== "void" && isAdmin && (
+          <button className="btn-secondary text-red-700" onClick={() => openPanel("void")}>Void</button>
         )}
       </div>
 
@@ -159,6 +203,67 @@ export function DocumentView({ type }: { type: DocType }) {
                     onClick={() => setAmount(((panel === "pay" ? doc.balance_cents : doc.total_cents) / 100).toFixed(2))}>Exact</button>
                 </div>
               </div>
+              {panel === "pay" && isAdmin && (
+                <div>
+                  <label className="label" htmlFor="paidon">Paid on (today, or the day the money came in)</label>
+                  <input id="paidon" type="date" className="input" max={isoDate()} min={doc.created_at.slice(0, 10)}
+                    value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+                </div>
+              )}
+              {panel === "convert" && isAdmin && (
+                <div className="space-y-2 rounded-md bg-gray-50 p-3">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={useOld} onChange={(e) => setUseOld(e.target.checked)} />
+                    Use the invoice number and date from the paper/PDF bill
+                  </label>
+                  {useOld && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="label" htmlFor="oldno">Invoice no.</label>
+                        <input id="oldno" className="input" inputMode="numeric" placeholder="e.g. 127" value={oldNo}
+                          onChange={(e) => setOldNo(e.target.value.replace(/\D/g, "").slice(0, 7))} />
+                      </div>
+                      <div>
+                        <label className="label" htmlFor="olddate">Invoice date</label>
+                        <input id="olddate" type="date" className="input" max={isoDate()} min={doc.created_at.slice(0, 10)}
+                          value={oldDate} onChange={(e) => setOldDate(e.target.value)} />
+                      </div>
+                    </div>
+                  )}
+                  {!useOld && <p className="text-xs text-gray-500">Otherwise the invoice gets the next number and today&apos;s date.</p>}
+                </div>
+              )}
+            </>
+          )}
+          {(panel === "unpaid" || panel === "undo") && (
+            <>
+              <h2 className="font-display font-bold">
+                {panel === "unpaid" ? `Mark invoice ${doc.number} as unpaid` : "Undo payment"}
+              </h2>
+              <p className="text-sm text-gray-600">
+                {panel === "unpaid"
+                  ? `All ${activePayments.length} payment(s) on this invoice are undone. They stay on record, crossed out, and no longer count in the reports.`
+                  : "The payment stays on record, crossed out, and no longer counts in the invoice or the reports."}
+              </p>
+              <div>
+                <label className="label" htmlFor="ureason">Reason (required)</label>
+                <input id="ureason" className="input" value={reason} maxLength={255} placeholder="e.g. Recorded by mistake"
+                  onChange={(e) => setReason(e.target.value)} />
+              </div>
+            </>
+          )}
+          {panel === "link" && (
+            <>
+              <h2 className="font-display font-bold">Link quotation {doc.number} to an existing invoice</h2>
+              <p className="text-sm text-gray-600">
+                For a quotation that was already turned into an invoice outside the system (e.g. both are old bills).
+                Nothing new is created; the quotation is marked converted.
+              </p>
+              <div>
+                <label className="label" htmlFor="linkno">Invoice no.</label>
+                <input id="linkno" className="input" inputMode="numeric" placeholder="e.g. 127" value={linkNo}
+                  onChange={(e) => setLinkNo(e.target.value.replace(/\D/g, "").slice(0, 7))} />
+              </div>
             </>
           )}
           {panel === "void" && (
@@ -174,7 +279,15 @@ export function DocumentView({ type }: { type: DocType }) {
           {actionError && <p className="text-sm text-red-700" role="alert">{actionError}</p>}
           <div className="flex gap-2">
             {panel === "pay" && <button className="btn-primary" disabled={busy || !amountCents} onClick={recordPayment}>Save payment</button>}
-            {panel === "convert" && <button className="btn-primary" disabled={busy || (amount.trim() !== "" && amountCents === null)} onClick={convert}>Create invoice</button>}
+            {panel === "convert" && (
+              <button className="btn-primary" onClick={convert}
+                disabled={busy || (amount.trim() !== "" && amountCents === null) || (useOld && (oldNo === "" || Number(oldNo) < 1 || oldDate === ""))}>
+                Create invoice
+              </button>
+            )}
+            {panel === "unpaid" && <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={markUnpaid}>Mark as unpaid</button>}
+            {panel === "undo" && <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={undoPayment}>Undo payment</button>}
+            {panel === "link" && <button className="btn-primary" disabled={busy || linkNo === "" || Number(linkNo) < 1} onClick={linkInvoice}>Link</button>}
             {panel === "void" && <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={voidInvoice}>Void invoice</button>}
             <button className="btn-secondary" onClick={() => setPanel("none")}>Cancel</button>
           </div>
@@ -182,9 +295,20 @@ export function DocumentView({ type }: { type: DocType }) {
       )}
 
       {doc.payments.length > 0 && (
-        <div className="no-print text-sm text-gray-600">
-          Payments: {doc.payments.map((p, i) => (
-            <span key={i} className="mr-3">{rs(p.amount_cents)} {p.method} ({doc.entered_at && p.created_at.slice(11, 16) === "00:00" ? dmy(p.created_at) : dmyTime(p.created_at)}, {p.user_name})</span>
+        <div className="no-print space-y-1 text-sm text-gray-600">
+          <div className="font-semibold">Payments</div>
+          {doc.payments.map((p) => (
+            <div key={p.id} className="flex flex-wrap items-center gap-2">
+              <span className={p.undone_at ? "text-gray-400 line-through" : ""}>
+                {rs(p.amount_cents)} {p.method} ({p.created_at.slice(11, 19) === "00:00:00" ? dmy(p.created_at) : dmyTime(p.created_at)}, {p.user_name})
+              </span>
+              {p.undone_at && (
+                <span className="text-xs text-red-700">undone by {p.undone_by_name} on {dmyTime(p.undone_at)}: {p.undo_reason}</span>
+              )}
+              {!p.undone_at && isAdmin && doc.status !== "void" && (
+                <button className="text-xs text-red-700 underline" onClick={() => { openPanel("undo"); setUndoId(p.id); }}>Undo</button>
+              )}
+            </div>
           ))}
         </div>
       )}
