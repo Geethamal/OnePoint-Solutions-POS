@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Get the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
@@ -44,7 +44,7 @@ jobs:
         run: php tests/pricing_test.php
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -57,6 +57,7 @@ jobs:
       - name: Type check and lint
         working-directory: frontend
         run: |
+          npx next typegen   # creates Next.js route types (e.g. LayoutProps) needed by the type check
           npx tsc --noEmit
           npx eslint .
 
