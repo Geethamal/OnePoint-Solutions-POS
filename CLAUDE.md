@@ -21,6 +21,7 @@ Version 1 is built and tested locally. It is **not yet in daily use and not yet 
 | Inventory | Done: items, stock in, corrections with reason, auto-deduct on sale, restore on void, history, low-stock warning |
 | Reports | Done: weekly, monthly or custom range; totals, money received by method, by category, by day (chart and table), top items, voids, discounts, quotations converted |
 | Expenses | Done: sidebar page modelled on the owner's paper sheet; several lines per date (item, category, qty, optional unit price, amount paid, description, paid by); grouped by day with daily and monthly totals; printable; admin can void with reason; reports show expenses, expenses by category and sales minus expenses |
+| Old bills | Done (2026-12-13): admin enters old paper/PDF invoices and quotations ("Enter old …" on the lists); live DB needs `005_old_documents.sql` |
 | Settings | Done: shop details (printed on documents), price list, next invoice/quotation number, staff accounts |
 | Local database | Created: `print_pos` on XAMPP MariaDB, with app account `pos_app` (data rights only) |
 | First admin | Created: username **`geethamal`** (login is case-insensitive) |
@@ -28,7 +29,7 @@ Version 1 is built and tested locally. It is **not yet in daily use and not yet 
 | Owner setup in Settings | Not done yet: real prices, numbering (118 / 109) |
 | Online (cPanel) | Live since 2026-12-10 at onepointsolutionspos.vortexdigitallabs.org (website folder `~/onepointsolutionspos.vortexdigitallabs.org`, PHP in `~/pos-app`). Admin `geethamal` added by SQL. Auto-deploy: `.github/workflows/deploy.yml` (FTPS, two folder-limited FTP accounts, GitHub secrets); needs the one-time setup in `docs/DEPLOY.md` |
 
-Verified: 60 pricing tests and 47 end-to-end API tests (including expenses, leaflets and typed totals) pass (API tests were run on a throwaway test database). The frontend type-check, lint and production build are clean. The A4 invoice and quotation were printed to PDF and match the owner's samples, one page each.
+Verified: 60 pricing tests and 60 end-to-end API tests (including expenses, leaflets, typed totals and old bills) pass (API tests were run on a throwaway test database). The frontend type-check, lint and production build are clean. The A4 invoice and quotation were printed to PDF and match the owner's samples, one page each.
 
 ## Stack (decided by the owner; do not change or re-argue)
 
@@ -66,7 +67,7 @@ print-pos/
     cli/create-user.php  create a staff account from the command line
     config.php         SECRET, git-ignored (config.example.php is the template)
   database/001_schema.sql   all tables; 002_expenses.sql adds expenses; 003_leaflets.sql adds the leaflet line type;
-                            004_total_price.sql adds price_by + show_unit_price to lines
+                            004_total_price.sql adds price_by + show_unit_price to lines; 005_old_documents.sql adds documents.entered_at
                             (+ local-setup.sql: SECRET, git-ignored). New DB changes = new numbered file, applied in order.
   tests/               pricing_test.php (money logic), api_test.php (end-to-end; TEST DATABASE ONLY)
   scripts/             start-dev.ps1, build-deploy.ps1 (makes dist/public_html.zip + dist/pos-app.zip),
@@ -103,6 +104,7 @@ print-pos/
 - Part payment is allowed: the invoice stays "unpaid" with a balance due, and payments can be recorded later. Card and bank payments cannot exceed the amount due. Change is only given for cash.
 - Expenses: amount = what was actually paid (unit price optional, auto-fills amount); categories are free text with suggestions; cashiers and admins can add, only admins void; no future dates.
 - Converting a quotation keeps the **quoted** prices, not today's prices.
+- Old bills (entered later, admin only, `POST /invoices/old`, `/quotations/old`): own number and date (no future dates), typed lines only, no stock change. `created_at` = the bill's date (00:00), `entered_at` = when typed in (NULL for normal bills). Payment is dated on the bill date, so reports count it then. A used number is refused; a number at or past the next number moves numbering to number + 1; lower unused numbers fill gaps. Audit: `old_invoice_entered` / `old_quotation_entered`.
 - Selling more than is in stock is refused. A void puts stock back.
 - Printed A4 design copies the owner's bill book: blue and yellow corner shapes, spaced title, ISSUED TO (name plus several phone lines), number and date (DD.MM.YYYY), table, totals, bank details bottom-left, phone/email/social bottom-right. Quotations show the subtotal only (plus discount/total if there is a discount). Logo = `frontend/public/logo.png`.
 

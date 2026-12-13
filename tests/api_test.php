@@ -210,6 +210,59 @@ check('voided expense no longer counted', ($list['total_cents'] ?? 0) === $baseT
 [$s, $r] = $admin->call('GET', "/reports/sales?from=$today&to=$today");
 check('sales report includes expenses', $s === 200 && $r['expenses']['total_cents'] === $list['total_cents'], $r['expenses'] ?? $r);
 
+echo "Old bills entered later\n";
+$oldLine = ['kind' => 'custom', 'description' => 'Ticket book 100 pages', 'category' => 'Printing',
+            'price_by' => 'total', 'total_cents' => 250000, 'show_unit_price' => false, 'quantity' => 1];
+$d3 = date('Y-m-d', strtotime('-3 days'));
+$d5 = date('Y-m-d', strtotime('-5 days'));
+[$s, $set] = $admin->call('GET', '/settings');
+$nextInv = (int) $set['sequences']['invoice'];
+$nextQuo = (int) $set['sequences']['quotation'];
+$high = $nextInv + 50;
+
+[$s] = $cash->call('POST', '/invoices/old', ['number' => $high, 'date' => $d3, 'lines' => [$oldLine]]);
+check('cashier cannot enter old invoices (403)', $s === 403);
+
+[$s, $old] = $admin->call('POST', '/invoices/old', ['number' => $high, 'date' => $d3, 'lines' => [$oldLine],
+    'customer_name' => 'Old customer', 'paid_cents' => 125000, 'payment_method' => 'bank']);
+check('admin enters old invoice with its own number and date', $s === 200
+    && $old['number'] === str_pad((string) $high, 5, '0', STR_PAD_LEFT)
+    && str_starts_with($old['created_at'], $d3) && $old['entered_at'] !== null, $old);
+check('old invoice: part paid -> unpaid, balance 1,250.00, payment dated on the bill date',
+    ($old['status'] ?? '') === 'unpaid' && $old['balance_cents'] === 125000
+    && str_starts_with($old['payments'][0]['created_at'] ?? '', $d3), $old);
+[$s, $set] = $admin->call('GET', '/settings');
+check('numbering moves on past the old number', (int) $set['sequences']['invoice'] === $high + 1, $set['sequences']);
+
+[$s] = $admin->call('POST', '/invoices/old', ['number' => $high, 'date' => $d3, 'lines' => [$oldLine]]);
+check('same old number twice is refused (422)', $s === 422);
+[$s] = $admin->call('POST', '/invoices/old', ['number' => $high + 5, 'date' => date('Y-m-d', strtotime('+1 day')), 'lines' => [$oldLine]]);
+check('future date is refused (422)', $s === 422);
+[$s] = $admin->call('POST', '/invoices/old', ['number' => $high + 6, 'date' => $d3,
+    'lines' => [['kind' => 'lamination', 'size' => 'A4', 'quantity' => 1]]]);
+check('price-list lines are refused on old bills (422)', $s === 422);
+[$s, $set2] = $admin->call('GET', '/settings');
+check('refused old bills do not move numbering', (int) $set2['sequences']['invoice'] === $high + 1, $set2['sequences']);
+
+[$s, $gap] = $admin->call('POST', '/invoices/old', ['number' => $nextInv + 10, 'date' => $d5, 'lines' => [$oldLine],
+    'paid_cents' => 250000, 'payment_method' => 'cash']);
+check('a lower unused number (gap) can be filled in, paid in full', $s === 200 && $gap['status'] === 'paid', $gap);
+[$s, $set] = $admin->call('GET', '/settings');
+check('filling a gap does not change numbering', (int) $set['sequences']['invoice'] === $high + 1, $set['sequences']);
+
+[$s, $r] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");
+$bank = array_values(array_filter($r['payments'] ?? [], fn ($p) => $p['method'] === 'bank'));
+check('report on the bill date counts the old invoice and its payment', $s === 200
+    && $r['summary']['total_cents'] === 250000 && (int) ($bank[0]['total_cents'] ?? 0) === 125000, $r);
+
+[$s, $newInv] = $cash->call('POST', '/invoices', ['lines' => [['kind' => 'lamination', 'size' => 'A4', 'quantity' => 1]]]);
+check('next normal invoice continues after the old number', $s === 200
+    && $newInv['number'] === str_pad((string) ($high + 1), 5, '0', STR_PAD_LEFT) && $newInv['entered_at'] === null, $newInv);
+
+[$s, $oq] = $admin->call('POST', '/quotations/old', ['number' => $nextQuo + 3, 'date' => $d5, 'lines' => [$oldLine]]);
+check('admin enters old quotation; valid 14 days from its date', $s === 200 && $oq['status'] === 'open'
+    && $oq['valid_until'] === date('Y-m-d', strtotime("$d5 +14 days")) && str_starts_with($oq['created_at'], $d5), $oq);
+
 echo "Logout and lockout\n";
 $cash->call('POST', '/auth/logout');
 [$s] = $cash->call('GET', '/invoices');

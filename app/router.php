@@ -48,12 +48,14 @@ function routes(): array
 
         ['GET',  '/invoices', function () { require_login(); return list_documents('invoice'); }],
         ['POST', '/invoices', fn () => create_invoice(body(), require_login())],
+        ['POST', '/invoices/old', fn () => enter_old_document('invoice', body(), require_admin())],
         ['GET',  '/invoices/{id}', function (int $id) { require_login(); return get_document('invoice', $id); }],
         ['POST', '/invoices/{id}/payments', fn (int $id) => add_payment($id, body(), require_login())],
         ['POST', '/invoices/{id}/void', fn (int $id) => void_invoice($id, body(), require_admin())],
 
         ['GET',  '/quotations', function () { require_login(); return list_documents('quotation'); }],
         ['POST', '/quotations', fn () => create_quotation(body(), require_login())],
+        ['POST', '/quotations/old', fn () => enter_old_document('quotation', body(), require_admin())],
         ['GET',  '/quotations/{id}', function (int $id) { require_login(); return get_document('quotation', $id); }],
         ['POST', '/quotations/{id}/convert', fn (int $id) => convert_quotation($id, body(), require_login())],
 

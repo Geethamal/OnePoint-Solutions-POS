@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { dmyTime, money } from "@/lib/format";
+import { docDate, money } from "@/lib/format";
 import type { DocStatus, DocSummary, DocType } from "@/lib/types";
 
 const STATUS_STYLE: Record<DocStatus, string> = {
@@ -39,7 +39,10 @@ export function DocTable({ type, docs }: { type: DocType; docs: DocSummary[] }) 
               <td className="px-3 py-2 font-semibold">
                 <Link className="text-brand hover:underline" href={`${base}/view?id=${d.id}`}>{d.number}</Link>
               </td>
-              <td className="px-3 py-2 whitespace-nowrap">{dmyTime(d.created_at)}</td>
+              <td className="px-3 py-2 whitespace-nowrap">
+                {docDate(d)}
+                {d.entered_at && <span className="ml-1 rounded bg-gray-100 px-1 text-[10px] text-gray-500 uppercase" title="Old bill entered later">old</span>}
+              </td>
               <td className="px-3 py-2">{d.customer_name ?? <span className="text-gray-400">Walk-in</span>}</td>
               <td className="px-3 py-2 text-right tabular-nums">{money(d.total_cents)}</td>
               {type === "invoice" && (

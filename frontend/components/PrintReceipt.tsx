@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { dmyTime, money } from "@/lib/format";
+import { docDate, money } from "@/lib/format";
 import { LOGO_SRC } from "@/lib/brand";
 import type { Doc, Shop } from "@/lib/types";
 
@@ -37,7 +37,7 @@ export function PrintReceipt({ doc, shop }: { doc: Doc; shop: Shop }) {
       </div>
       <div className="my-2 border-t border-dashed border-black" />
       <div className={row}><span>{doc.type === "invoice" ? "Invoice" : "Quotation"} No</span><b>{doc.number}</b></div>
-      <div className={row}><span>Date</span><span>{dmyTime(doc.created_at)}</span></div>
+      <div className={row}><span>Date</span><span>{docDate(doc)}</span></div>
       <div className={row}><span>Cashier</span><span>{doc.created_by_name}</span></div>
       {doc.customer_name && <div className={row}><span>Customer</span><span>{doc.customer_name}</span></div>}
       {doc.status === "void" && <div className="mt-1 text-center font-bold">*** VOID ***</div>}

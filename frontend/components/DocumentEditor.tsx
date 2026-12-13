@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { isoDate, money, parseMoney, rs } from "@/lib/format";
 import type { Doc, DocType, LineInput, Preview } from "@/lib/types";
 import { useSettings } from "@/lib/useSettings";
@@ -11,10 +12,16 @@ import { LineBuilder } from "./LineBuilder";
 
 type Method = "cash" | "card" | "bank";
 
-/** Build a new invoice or quotation. All totals shown here come from the server. */
-export function DocumentEditor({ type }: { type: DocType }) {
+/**
+ * Build a new invoice or quotation. All totals shown here come from the server.
+ * old = an admin entering an old paper/PDF bill: its own number and date, typed items only.
+ */
+export function DocumentEditor({ type, old = false }: { type: DocType; old?: boolean }) {
   const router = useRouter();
+  const { user } = useAuth();
   const { settings, error: settingsError } = useSettings();
+  const [oldNumber, setOldNumber] = useState("");
+  const [oldDate, setOldDate] = useState(() => isoDate());
 
   const [lines, setLines] = useState<{ key: number; input: LineInput }[]>([]);
   const nextKey = useRef(1);
@@ -24,7 +31,7 @@ export function DocumentEditor({ type }: { type: DocType }) {
   const [discount, setDiscount] = useState("");
   const [paid, setPaid] = useState("");
   const [method, setMethod] = useState<Method>("cash");
-  const [validUntil, setValidUntil] = useState(() => isoDate(new Date(Date.now() + 14 * 86400000)));
+  const [validUntil, setValidUntil] = useState(() => (old ? "" : isoDate(new Date(Date.now() + 14 * 86400000))));
 
   const [result, setResult] = useState<{ key: string; preview: Preview | null; error: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -70,7 +77,8 @@ export function DocumentEditor({ type }: { type: DocType }) {
   const change = type === "invoice" && paidCents !== null && method === "cash" ? Math.max(0, paidCents - total) : 0;
   const balance = paidCents !== null ? Math.max(0, total - paidCents) : total;
   const upToDate = preview !== null && preview.lines.length === lines.length;
-  const canSave = lines.length > 0 && upToDate && discountCents !== null && paidCents !== null && !saving;
+  const oldOk = !old || (/^\d{1,7}$/.test(oldNumber.trim()) && Number(oldNumber) > 0 && oldDate !== "" && oldDate <= isoDate());
+  const canSave = lines.length > 0 && upToDate && discountCents !== null && paidCents !== null && oldOk && !saving;
 
   async function save() {
     setSaving(true);
@@ -82,6 +90,10 @@ export function DocumentEditor({ type }: { type: DocType }) {
       customer_phone: customerPhone,
       notes,
     };
+    if (old) {
+      body.number = Number(oldNumber);
+      body.date = oldDate;
+    }
     if (type === "invoice") {
       body.paid_cents = paidCents;
       body.payment_method = paidCents ? method : null;
@@ -89,7 +101,7 @@ export function DocumentEditor({ type }: { type: DocType }) {
       body.valid_until = validUntil;
     }
     try {
-      const doc = await api.post<Doc>(type === "invoice" ? "/invoices" : "/quotations", body);
+      const doc = await api.post<Doc>(`${type === "invoice" ? "/invoices" : "/quotations"}${old ? "/old" : ""}`, body);
       router.push(`/${type === "invoice" ? "invoices" : "quotations"}/view?id=${doc.id}&new=1`);
     } catch (e) {
       setSaveError(errorMessage(e));
@@ -99,12 +111,23 @@ export function DocumentEditor({ type }: { type: DocType }) {
 
   if (settingsError) return <p className="text-red-700">{settingsError}</p>;
   if (!settings) return <p className="text-gray-500">Loading…</p>;
+  if (old && user?.role !== "admin") return <p className="text-red-700">Only an admin can enter old bills.</p>;
+
+  const word = type === "invoice" ? "invoice" : "quotation";
+  const nextNumber = settings.sequences?.[type];
 
   return (
     <div className="space-y-4">
-      <h1 className="font-display text-2xl font-bold">{type === "invoice" ? "New invoice" : "New quotation"}</h1>
+      <h1 className="font-display text-2xl font-bold">{old ? `Enter old ${word}` : `New ${word}`}</h1>
 
-      {settings.prices_are_examples && (
+      {old && (
+        <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+          Type the bill exactly as on the paper or PDF copy: its number, date, customer and each line with its price.
+          Stock is not changed. It counts in the reports on its own date.
+        </p>
+      )}
+
+      {!old && settings.prices_are_examples && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           The price list still has <b>example prices</b>. An admin should set the real prices in Settings.
         </p>
@@ -112,7 +135,7 @@ export function DocumentEditor({ type }: { type: DocType }) {
 
       <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
         <div className="space-y-4">
-          <LineBuilder settings={settings} onAdd={addLine} />
+          <LineBuilder settings={settings} onAdd={addLine} typedOnly={old} />
 
           <div className="card overflow-x-auto p-0">
             <table className="w-full text-sm">
@@ -158,6 +181,29 @@ export function DocumentEditor({ type }: { type: DocType }) {
         </div>
 
         <div className="space-y-4">
+          {old && (
+            <div className="card space-y-3 border-brand">
+              <h2 className="font-display font-bold">Old {word}</h2>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label" htmlFor="oldno">{type === "invoice" ? "Invoice" : "Quotation"} no.</label>
+                  <input id="oldno" className="input" inputMode="numeric" placeholder="e.g. 127" value={oldNumber}
+                    onChange={(e) => setOldNumber(e.target.value.replace(/\D/g, "").slice(0, 7))} />
+                </div>
+                <div>
+                  <label className="label" htmlFor="olddate">Date on the bill</label>
+                  <input id="olddate" type="date" className="input" max={isoDate()} value={oldDate}
+                    onChange={(e) => setOldDate(e.target.value)} />
+                </div>
+              </div>
+              {nextNumber !== undefined && oldNumber !== "" && Number(oldNumber) >= nextNumber && (
+                <p className="text-xs text-amber-800">
+                  New {word}s will continue from {String(Number(oldNumber) + 1).padStart(5, "0")} after this.
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="card space-y-3">
             <h2 className="font-display font-bold">Customer</h2>
             <div>
@@ -177,7 +223,7 @@ export function DocumentEditor({ type }: { type: DocType }) {
             </div>
             {type === "quotation" && (
               <div>
-                <label className="label" htmlFor="valid">Valid until</label>
+                <label className="label" htmlFor="valid">Valid until{old && " (empty = 14 days after the date)"}</label>
                 <input id="valid" type="date" className="input" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
               </div>
             )}
@@ -200,7 +246,7 @@ export function DocumentEditor({ type }: { type: DocType }) {
                 <Choice label="Payment method" value={method} onChange={setMethod}
                   options={[{ value: "cash", label: "Cash" }, { value: "card", label: "Card" }, { value: "bank", label: "Bank transfer" }]} />
                 <div>
-                  <label className="label" htmlFor="paid">Amount received (Rs.)</label>
+                  <label className="label" htmlFor="paid">{old ? "Amount paid on that bill (Rs.)" : "Amount received (Rs.)"}</label>
                   <div className="flex gap-2">
                     <input id="paid" className="input text-right" inputMode="decimal" value={paid} placeholder="0.00"
                       onChange={(e) => setPaid(e.target.value)} />
@@ -209,7 +255,7 @@ export function DocumentEditor({ type }: { type: DocType }) {
                   </div>
                   {paidCents === null && <p className="mt-1 text-xs text-red-600">Enter an amount like 5000</p>}
                 </div>
-                {change > 0 && (
+                {!old && change > 0 && (
                   <div className="flex justify-between rounded-md bg-green-50 p-2 font-bold text-green-800">
                     <span>Change to give</span><span>{rs(change)}</span>
                   </div>
@@ -224,7 +270,7 @@ export function DocumentEditor({ type }: { type: DocType }) {
 
             {saveError && <p className="rounded-md bg-red-50 p-2 text-sm text-red-700" role="alert">{saveError}</p>}
             <button type="button" className="btn-primary w-full py-3 text-base" disabled={!canSave} onClick={save}>
-              {saving ? "Saving…" : type === "invoice" ? "Save invoice" : "Save quotation"}
+              {saving ? "Saving…" : `Save ${old ? "old " : ""}${word}`}
             </button>
           </div>
         </div>

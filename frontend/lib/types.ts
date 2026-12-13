@@ -79,6 +79,8 @@ export interface DocSummary {
   paid_cents: number;
   valid_until: string | null;
   created_at: string;
+  /** Set when an admin entered an old paper/PDF bill afterwards; created_at is then the bill's own date. */
+  entered_at: string | null;
   created_by_name: string;
 }
 

@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import type { DocSummary, DocType } from "@/lib/types";
 import { DocTable } from "./DocTable";
 
 /** Searchable list of invoices or quotations. */
 export function DocList({ type }: { type: DocType }) {
+  const { user } = useAuth();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [from, setFrom] = useState("");
@@ -39,9 +41,16 @@ export function DocList({ type }: { type: DocType }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">{type === "invoice" ? "Invoices" : "Quotations"}</h1>
-        <Link href={type === "invoice" ? "/invoices/new" : "/quotations/new"} className="btn-primary">
-          New {type}
-        </Link>
+        <div className="flex gap-2">
+          {user?.role === "admin" && (
+            <Link href={type === "invoice" ? "/invoices/old" : "/quotations/old"} className="btn-secondary">
+              Enter old {type}
+            </Link>
+          )}
+          <Link href={type === "invoice" ? "/invoices/new" : "/quotations/new"} className="btn-primary">
+            New {type}
+          </Link>
+        </div>
       </div>
       <div className="card grid gap-3 sm:grid-cols-4">
         <div>

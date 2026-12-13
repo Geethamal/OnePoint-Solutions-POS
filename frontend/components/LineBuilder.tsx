@@ -19,7 +19,12 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 /** Panel for adding one line to a bill. Shows the server-calculated price before adding. */
-export function LineBuilder({ settings, onAdd }: { settings: Settings; onAdd: (line: LineInput) => void }) {
+export function LineBuilder({ settings, onAdd, typedOnly = false }: {
+  settings: Settings;
+  onAdd: (line: LineInput) => void;
+  /** Old bills: only typed items (prices exactly as on the paper bill). */
+  typedOnly?: boolean;
+}) {
   const [tab, setTab] = useState<Tab>("custom");
   const [qty, setQty] = useState("1");
 
@@ -174,7 +179,7 @@ export function LineBuilder({ settings, onAdd }: { settings: Settings; onAdd: (l
   return (
     <form onSubmit={add} className="card space-y-4">
       <div className="flex flex-wrap gap-1 border-b pb-3">
-        {TABS.map((t) => (
+        {TABS.filter((t) => !typedOnly || t.id === "custom").map((t) => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)}
             className={`rounded-md px-3 py-1.5 text-sm font-semibold ${tab === t.id ? "bg-accent text-gray-900" : "text-gray-600 hover:bg-gray-100"}`}>
             {t.label}

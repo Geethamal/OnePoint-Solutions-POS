@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { dmyTime, parseMoney, rs } from "@/lib/format";
+import { dmy, dmyTime, parseMoney, rs } from "@/lib/format";
 import type { Doc, DocType } from "@/lib/types";
 import { useSettings } from "@/lib/useSettings";
 import { Choice } from "./Choice";
@@ -133,7 +133,13 @@ export function DocumentView({ type }: { type: DocType }) {
         {doc.invoice_number && (
           <p className="text-sm text-gray-600">Converted to invoice <Link className="text-brand underline" href={`/invoices/view?id=${doc.invoice_id}`}>{doc.invoice_number}</Link></p>
         )}
-        <p className="text-xs text-gray-500">Created {dmyTime(doc.created_at)} by {doc.created_by_name}</p>
+        {doc.entered_at ? (
+          <p className="text-xs text-gray-500">
+            Old {isInvoice ? "invoice" : "quotation"} dated {dmy(doc.created_at)}, entered later on {dmyTime(doc.entered_at)} by {doc.created_by_name}
+          </p>
+        ) : (
+          <p className="text-xs text-gray-500">Created {dmyTime(doc.created_at)} by {doc.created_by_name}</p>
+        )}
       </div>
 
       {panel !== "none" && (
@@ -178,7 +184,7 @@ export function DocumentView({ type }: { type: DocType }) {
       {doc.payments.length > 0 && (
         <div className="no-print text-sm text-gray-600">
           Payments: {doc.payments.map((p, i) => (
-            <span key={i} className="mr-3">{rs(p.amount_cents)} {p.method} ({dmyTime(p.created_at)}, {p.user_name})</span>
+            <span key={i} className="mr-3">{rs(p.amount_cents)} {p.method} ({doc.entered_at && p.created_at.slice(11, 16) === "00:00" ? dmy(p.created_at) : dmyTime(p.created_at)}, {p.user_name})</span>
           ))}
         </div>
       )}
