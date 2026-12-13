@@ -43,9 +43,12 @@ export function DocList({ type }: { type: DocType }) {
         <h1 className="font-display text-2xl font-bold">{type === "invoice" ? "Invoices" : "Quotations"}</h1>
         <div className="flex gap-2">
           {user?.role === "admin" && (
-            <Link href={type === "invoice" ? "/invoices/old" : "/quotations/old"} className="btn-secondary">
-              Enter old {type}
-            </Link>
+            <>
+              <Link href="/import" className="btn-secondary">Import CSV</Link>
+              <Link href={type === "invoice" ? "/invoices/old" : "/quotations/old"} className="btn-secondary">
+                Enter old {type}
+              </Link>
+            </>
           )}
           <Link href={type === "invoice" ? "/invoices/new" : "/quotations/new"} className="btn-primary">
             New {type}

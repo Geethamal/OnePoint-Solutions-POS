@@ -15,6 +15,10 @@ frontend/.next/
 frontend/out/
 frontend/next-env.d.ts
 
+# Customer data: CSV imports and sample bills (the GitHub repo is public)
+*.csv
+samples/
+
 # Build output for upload
 dist/
 

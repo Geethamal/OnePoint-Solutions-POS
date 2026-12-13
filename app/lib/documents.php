@@ -217,6 +217,17 @@ function insert_quotation(array $priced, array $meta, string $validUntil, array 
  */
 function enter_old_document(string $type, array $in, array $user): array
 {
+    $bill = check_old_document($type, $in);
+    $id = transaction(fn () => save_old_document($bill, $user));
+    return get_document($type, $id);
+}
+
+/**
+ * Step 1 for an old bill: check everything that doesn't need the database (number, date, typed lines, prices,
+ * customer, payment). Throws ApiError with a plain message on the first problem. Also used by the CSV import.
+ */
+function check_old_document(string $type, array $in): array
+{
     $label = $type === 'invoice' ? 'Invoice' : 'Quotation';
     $number = v_int($in['number'] ?? null, "$label number", 1, 9_999_999);
     $date = v_date($in['date'] ?? null, 'Date');
@@ -247,30 +258,43 @@ function enter_old_document(string $type, array $in, array $user): array
             ? v_date($in['valid_until'], 'Valid until')
             : date('Y-m-d', strtotime($date . ' +' . QUOTE_VALID_DAYS . ' days'));
     }
+    return compact('type', 'label', 'number', 'date', 'priced', 'meta', 'payment', 'validUntil');
+}
 
-    $id = transaction(function (PDO $pdo) use ($type, $label, $number, $date, $priced, $meta, $user, $payment, $validUntil) {
-        // Lock the counter so a new bill being saved at the same moment can't take this number.
-        $stmt = $pdo->prepare('SELECT next_value FROM sequences WHERE name = ? FOR UPDATE');
-        $stmt->execute([$type]);
-        $next = (int) $stmt->fetchColumn();
+/** True if this invoice/quotation number is already in the system. */
+function document_number_used(string $type, int $number): bool
+{
+    $stmt = db()->prepare('SELECT COUNT(*) FROM documents WHERE type = ? AND CAST(number AS UNSIGNED) = ?');
+    $stmt->execute([$type, $number]);
+    return (int) $stmt->fetchColumn() > 0;
+}
 
-        $stmt = $pdo->prepare('SELECT COUNT(*) FROM documents WHERE type = ? AND CAST(number AS UNSIGNED) = ?');
-        $stmt->execute([$type, $number]);
-        if ((int) $stmt->fetchColumn() > 0) {
-            invalid("$label number", "$label " . format_number($number) . ' is already in the system.');
-        }
-        if ($number >= $next) {
-            $pdo->prepare('UPDATE sequences SET next_value = ? WHERE name = ?')->execute([$number + 1, $type]);
-            audit('numbering_changed', 'sequence', null,
-                  ['type' => $type, 'next' => $number + 1, 'reason' => 'old ' . $type . ' ' . format_number($number) . ' entered']);
-        }
+/**
+ * Step 2 for an old bill (from check_old_document): save it. Must run inside a transaction.
+ * Refuses a used number; moves numbering on if the number is at or past the next one.
+ */
+function save_old_document(array $bill, array $user): int
+{
+    ['type' => $type, 'label' => $label, 'number' => $number] = $bill;
+    $pdo = db();
+    // Lock the counter so a new bill being saved at the same moment can't take this number.
+    $stmt = $pdo->prepare('SELECT next_value FROM sequences WHERE name = ? FOR UPDATE');
+    $stmt->execute([$type]);
+    $next = (int) $stmt->fetchColumn();
 
-        $old = ['number' => format_number($number), 'date' => $date];
-        return $type === 'invoice'
-            ? insert_invoice($priced, $meta, $payment, $user, null, $old)
-            : insert_quotation($priced, $meta, $validUntil, $user, $old);
-    });
-    return get_document($type, $id);
+    if (document_number_used($type, $number)) {
+        invalid("$label number", "$label " . format_number($number) . ' is already in the system.');
+    }
+    if ($number >= $next) {
+        $pdo->prepare('UPDATE sequences SET next_value = ? WHERE name = ?')->execute([$number + 1, $type]);
+        audit('numbering_changed', 'sequence', null,
+              ['type' => $type, 'next' => $number + 1, 'reason' => 'old ' . $type . ' ' . format_number($number) . ' entered']);
+    }
+
+    $old = ['number' => format_number($number), 'date' => $bill['date']];
+    return $type === 'invoice'
+        ? insert_invoice($bill['priced'], $bill['meta'], $bill['payment'], $user, null, $old)
+        : insert_quotation($bill['priced'], $bill['meta'], $bill['validUntil'], $user, $old);
 }
 
 /** Turn a quotation into an invoice at the quoted prices. */

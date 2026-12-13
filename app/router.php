@@ -44,6 +44,7 @@ function routes(): array
         ['PUT', '/settings/numbering', fn () => set_sequences(body(), require_admin())],
 
         // --- Invoices & quotations ---
+        ['POST', '/documents/import', fn () => import_old_documents(body(), require_admin())],
         ['POST', '/documents/preview', function () { require_login(); return preview_document(body()); }],
 
         ['GET',  '/invoices', function () { require_login(); return list_documents('invoice'); }],

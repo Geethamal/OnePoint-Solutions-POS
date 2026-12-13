@@ -84,3 +84,4 @@ require __DIR__ . '/lib/documents.php';
 require __DIR__ . '/lib/expenses.php';
 require __DIR__ . '/lib/reports.php';
 require __DIR__ . '/lib/users.php';
+require __DIR__ . '/lib/import.php';

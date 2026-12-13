@@ -220,6 +220,8 @@ $nextInv = (int) $set['sequences']['invoice'];
 $nextQuo = (int) $set['sequences']['quotation'];
 $high = $nextInv + 50;
 
+$bankOn = fn (array $rep) => (int) (array_values(array_filter($rep['payments'] ?? [], fn ($p) => $p['method'] === 'bank'))[0]['total_cents'] ?? 0);
+[$s, $rBefore] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");
 [$s] = $cash->call('POST', '/invoices/old', ['number' => $high, 'date' => $d3, 'lines' => [$oldLine]]);
 check('cashier cannot enter old invoices (403)', $s === 403);
 
@@ -251,9 +253,9 @@ check('a lower unused number (gap) can be filled in, paid in full', $s === 200 &
 check('filling a gap does not change numbering', (int) $set['sequences']['invoice'] === $high + 1, $set['sequences']);
 
 [$s, $r] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");
-$bank = array_values(array_filter($r['payments'] ?? [], fn ($p) => $p['method'] === 'bank'));
 check('report on the bill date counts the old invoice and its payment', $s === 200
-    && $r['summary']['total_cents'] === 250000 && (int) ($bank[0]['total_cents'] ?? 0) === 125000, $r);
+    && $r['summary']['total_cents'] - $rBefore['summary']['total_cents'] === 250000
+    && $bankOn($r) - $bankOn($rBefore) === 125000, [$r['summary'], $rBefore['summary']]);
 
 [$s, $newInv] = $cash->call('POST', '/invoices', ['lines' => [['kind' => 'lamination', 'size' => 'A4', 'quantity' => 1]]]);
 check('next normal invoice continues after the old number', $s === 200
@@ -262,6 +264,65 @@ check('next normal invoice continues after the old number', $s === 200
 [$s, $oq] = $admin->call('POST', '/quotations/old', ['number' => $nextQuo + 3, 'date' => $d5, 'lines' => [$oldLine]]);
 check('admin enters old quotation; valid 14 days from its date', $s === 200 && $oq['status'] === 'open'
     && $oq['valid_until'] === date('Y-m-d', strtotime("$d5 +14 days")) && str_starts_with($oq['created_at'], $d5), $oq);
+
+echo "CSV import of old bills\n";
+$dmy = fn (string $ymd) => date('d.m.Y', strtotime($ymd));
+$i1 = $high + 100;
+$i2 = $high + 101;
+$q1 = $nextQuo + 50;
+$head = "type,number,date,customer_name,customer_details,description,category,quantity,unit_price,line_total,show_unit_price,discount,amount_paid,payment_method,notes,valid_until\n";
+$good = $head
+    . "invoice,$i1,{$dmy($d3)},CSV Customer,\"12, Main Road | 0771234567\",Ticket book,Printing,1,,\"2,500.00\",no,,1250,bank,Advance note,\n"
+    . "invoice,$i2,{$dmy($d5)},ABC Stores,0112345678,A4 colour printouts,Printing,50,25.00,,,,,,,\n"
+    . "invoice,$i2,,,,Spiral binding,binding,2,150,,,,,,,\n"
+    . "quotation,$q1,{$dmy($d5)},XYZ School,,Bill books,Bill books,10,,15000,no,500,,,,\n";
+
+[$s, $set] = $admin->call('GET', '/settings');
+$seqBeforeImport = (int) $set['sequences']['invoice'];
+[$s] = $cash->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => true]);
+check('cashier cannot import (403)', $s === 403);
+
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => true]);
+$totals = array_column($chk['bills'] ?? [], 'total_cents');
+check('check: 3 bills, no problems, nothing saved yet', $s === 200 && $chk['bill_count'] === 3 && $chk['error_count'] === 0
+    && $chk['imported'] === false, $chk);
+check('check: totals 2,500.00 / 1,550.00 (2 lines) / 14,500.00 (after discount)', $totals === [250000, 155000, 1450000], $totals);
+[$s, $set] = $admin->call('GET', '/settings');
+check('check alone does not move numbering', (int) $set['sequences']['invoice'] === $seqBeforeImport, $set['sequences']);
+
+$bad = $head
+    . "invoice,$i1,{$dmy(date('Y-m-d', strtotime('+2 days')))},A,,X,Printing,1,100,,,,,,,\n"   // future date
+    . "invoice,$high,{$dmy($d3)},B,,X,Printing,1,100,,,,,,,\n"                                    // already in system
+    . "invoice,$i2,{$dmy($d3)},C,,X,Posters,1,100,,,,,,,\n"                                       // unknown category
+    . "invoice,$i2,{$dmy($d5)},C,,Y,Printing,1,100,,,,,,,\n"                                      // date differs within bill
+    . "quotation,$q1,{$dmy($d3)},D,,X,Printing,1,100,,,,50,cash,,\n";                             // paid on a quotation
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => $bad, 'dry_run' => true]);
+check('check finds every problem bill (4 of 4)', $s === 200 && $chk['error_count'] === 4, $chk);
+[$s] = $admin->call('POST', '/documents/import', ['csv' => $bad, 'dry_run' => false]);
+[$s2, $set] = $admin->call('GET', '/settings');
+check('import with problems is refused and saves nothing', $s === 422 && (int) $set['sequences']['invoice'] === $seqBeforeImport, [$s, $set['sequences']]);
+
+[$s, $imp] = $admin->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => false]);
+check('import saves all 3 bills', $s === 200 && $imp['imported'] === true && $imp['bill_count'] === 3, $imp);
+[$s, $found] = $admin->call('GET', '/invoices?q=' . str_pad((string) $i2, 5, '0', STR_PAD_LEFT));
+[$s, $doc] = $admin->call('GET', '/invoices/' . ($found[0]['id'] ?? 0));
+check('imported invoice: 2 lines, dated on its date, entered later', count($doc['lines'] ?? []) === 2
+    && str_starts_with($doc['created_at'] ?? '', $d5) && $doc['entered_at'] !== null && $doc['lines'][1]['category'] === 'Binding', $doc);
+[$s, $found] = $admin->call('GET', '/invoices?q=' . str_pad((string) $i1, 5, '0', STR_PAD_LEFT));
+[$s, $doc] = $admin->call('GET', '/invoices/' . ($found[0]['id'] ?? 0));
+check('imported invoice: address and phone on separate lines, part paid by bank on its date',
+    ($doc['customer_phone'] ?? '') === "12, Main Road\n0771234567" && $doc['status'] === 'unpaid'
+    && $doc['payments'][0]['method'] === 'bank' && str_starts_with($doc['payments'][0]['created_at'], $d3), $doc);
+[$s, $set] = $admin->call('GET', '/settings');
+check('numbering continues after the highest imported number', (int) $set['sequences']['invoice'] === $i2 + 1
+    && (int) $set['sequences']['quotation'] === $q1 + 1, $set['sequences']);
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => true]);
+check('the same file again: every bill already in the system', $s === 200 && $chk['error_count'] === 3, $chk);
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => str_replace(',', ';', "type,number,date,description,quantity,unit_price\ninvoice,"
+    . ($i2 + 5) . ",{$dmy($d3)},Copies,2,10\n"), 'dry_run' => true]);
+check('semicolon CSV (Excel regional) is read', $s === 200 && $chk['error_count'] === 0 && $chk['bills'][0]['total_cents'] === 2000, $chk);
+[$s] = $admin->call('POST', '/documents/import', ['csv' => "type,number,colour\ninvoice,1,red\n", 'dry_run' => true]);
+check('unknown columns refused (422)', $s === 422);
 
 echo "Logout and lockout\n";
 $cash->call('POST', '/auth/logout');
