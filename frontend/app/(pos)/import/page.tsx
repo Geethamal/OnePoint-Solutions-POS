@@ -50,14 +50,34 @@ export default function ImportPage() {
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [dragging, setDragging] = useState(false);
 
   if (user?.role !== "admin") return <p className="text-red-700">Only an admin can import old bills.</p>;
 
   async function chooseFile(file: File | undefined) {
     setResult(null);
     setError("");
+    setCsv("");
     setFileName(file?.name ?? "");
-    setCsv(file ? await file.text() : "");
+    if (!file) return;
+    if (/\.(xlsx|xlsm|xls|ods|numbers)$/i.test(file.name)) {
+      setError('This is a spreadsheet file, not a CSV. In Excel: File → Save As → choose "CSV UTF-8 (Comma delimited) (*.csv)" → Save. In Google Sheets: File → Download → Comma-separated values (.csv). Then choose that .csv file.');
+      return;
+    }
+    if (file.size > 900_000) {
+      setError("The file is too big. Split it into smaller files (at most 1000 bills each).");
+      return;
+    }
+    const text = await file.text();
+    if (text.includes("\u0000")) {
+      setError("This doesn't look like a CSV text file. Save it as CSV UTF-8 and choose it again.");
+      return;
+    }
+    if (text.trim() === "") {
+      setError("The file is empty.");
+      return;
+    }
+    setCsv(text);
   }
 
   async function send(dryRun: boolean) {
@@ -97,12 +117,27 @@ export default function ImportPage() {
 
       <div className="card space-y-3">
         <p className="text-sm"><b>2.</b> Choose your file and check it. Nothing is saved yet.</p>
-        <input type="file" accept=".csv,text/csv" className="block text-sm"
-          onChange={(e) => chooseFile(e.target.files?.[0])} />
+        <label
+          htmlFor="csvfile"
+          className={`flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center text-sm ${dragging ? "border-brand bg-blue-50" : "border-gray-300 hover:border-brand hover:bg-gray-50"}`}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); chooseFile(e.dataTransfer.files[0]); }}
+        >
+          <span className="btn-secondary pointer-events-none">Choose CSV file</span>
+          <span className="text-gray-500">or drag the file here</span>
+          {fileName && (
+            <span className={csv ? "font-semibold text-green-700" : "font-semibold text-red-700"}>
+              {csv ? "Selected: " : "Not usable: "}{fileName}
+            </span>
+          )}
+        </label>
+        {/* No "accept" filter: some computers and phones grey out .csv files with it. The file is checked after choosing. */}
+        <input id="csvfile" type="file" className="sr-only"
+          onChange={(e) => { chooseFile(e.target.files?.[0]); e.target.value = ""; }} />
         <button type="button" className="btn-primary" disabled={!csv || busy} onClick={() => send(true)}>
           {busy ? "Working…" : "Check file"}
         </button>
-        {fileName && !csv && <p className="text-sm text-red-700">The file is empty.</p>}
       </div>
 
       {error && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
