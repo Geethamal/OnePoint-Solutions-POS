@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Choice } from "@/components/Choice";
+import { ImportPanel } from "@/components/ImportPanel";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { dmy, isoDate, money, moneyInput, parseMoney, rs } from "@/lib/format";
@@ -87,6 +88,7 @@ export default function ExpensesPage() {
   const nextKey = useRef(2);
   const blank = (key: number): Row => ({ key, item: "", category: "", qty: "1", unit: "", amount: "", amountTouched: false, description: "" });
   const [showForm, setShowForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [date, setDate] = useState(isoDate());
   const [method, setMethod] = useState<"" | "cash" | "card" | "bank">("cash");
   const [rows, setRows] = useState<Row[]>([blank(1)]);
@@ -169,9 +171,12 @@ export default function ExpensesPage() {
         <h1 className="font-display text-2xl font-bold">Expenses</h1>
         <div className="flex gap-2">
           <button className="btn-secondary" onClick={() => window.print()}>Print</button>
-          {!showForm && <button className="btn-primary" onClick={() => { setShowForm(true); setSaved(""); }}>Add expenses</button>}
+          {isAdmin && !showImport && <button className="btn-secondary" onClick={() => { setShowImport(true); setShowForm(false); }}>Import from Excel</button>}
+          {!showForm && <button className="btn-primary" onClick={() => { setShowForm(true); setShowImport(false); setSaved(""); }}>Add expenses</button>}
         </div>
       </div>
+
+      {showImport && <ImportPanel kind="expenses" onClose={() => setShowImport(false)} onImported={load} />}
 
       {saved && <p className="no-print rounded-md bg-green-50 p-3 text-sm font-semibold text-green-800">{saved}</p>}
 

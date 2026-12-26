@@ -58,6 +58,11 @@ body {
 }
 
 @media print {
+  /* A4 with no browser margins, also when printing with Ctrl+P. (The "Print receipt" button overrides this.) */
+  @page {
+    size: A4;
+    margin: 0;
+  }
   body {
     background: white;
   }

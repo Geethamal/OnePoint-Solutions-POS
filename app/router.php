@@ -63,6 +63,7 @@ function routes(): array
             return list_stock($user['role'] === 'admin' && query_param('all') === '1');
         }],
         ['POST', '/stock', fn () => create_stock_item(body(), require_admin())],
+        ['POST', '/stock/import', fn () => import_stock(body(), require_admin())],
         ['PUT',  '/stock/{id}', fn (int $id) => update_stock_item($id, body(), require_admin())],
         ['POST', '/stock/{id}/adjust', fn (int $id) => adjust_stock($id, body(), require_admin())],
         ['GET',  '/stock/{id}/movements', function (int $id) { require_admin(); return stock_movements($id); }],
@@ -70,6 +71,7 @@ function routes(): array
         // --- Expenses ---
         ['GET',  '/expenses', function () { require_login(); return list_expenses(); }],
         ['POST', '/expenses', fn () => create_expenses(body(), require_login())],
+        ['POST', '/expenses/import', fn () => import_expenses(body(), require_admin())],
         ['POST', '/expenses/{id}/void', fn (int $id) => void_expense($id, body(), require_admin())],
 
         // --- Reports ---

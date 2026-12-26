@@ -15,7 +15,9 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
   const showTotal = isInvoice || doc.discount_cents > 0;
 
   return (
-    <div className="print-a4 relative mx-auto overflow-hidden bg-white text-[#3b3b3b] shadow-lg"
+    // One A4 sheet: a column whose items area stretches to fill the page, so short and normal bills
+    // always fit on one page. Only very long bills (about 15+ lines) continue onto a second page.
+    <div className="print-a4 relative mx-auto flex flex-col overflow-hidden bg-white text-[#3b3b3b] shadow-lg"
       style={{ width: "210mm", minHeight: "297mm", fontFamily: "var(--font-montserrat), Arial, sans-serif" }}>
       {/* Corner shapes */}
       <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 924 1308" preserveAspectRatio="none" aria-hidden>
@@ -31,7 +33,7 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
         </div>
       )}
 
-      <div className="relative" style={{ padding: "16mm 20mm 48mm 20mm" }}>
+      <div className="relative flex flex-1 flex-col" style={{ padding: "12mm 20mm 48mm 20mm" }}>
         {/* Header */}
         <div className="flex items-end gap-3" style={{ width: "125mm" }}>
           {hasLogo && (
@@ -46,16 +48,16 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
             {shop.address && <div style={{ fontSize: "9pt", letterSpacing: "0.04em" }}>{shop.address}</div>}
           </div>
         </div>
-        <div className="border-b border-[#555]" style={{ width: "133mm", marginTop: "6mm", marginLeft: "-5mm" }} />
+        <div className="border-b border-[#555]" style={{ width: "133mm", marginTop: "4mm", marginLeft: "-5mm" }} />
 
         {/* Title */}
-        <div className="flex items-center gap-4" style={{ marginTop: "18mm" }}>
+        <div className="flex items-center gap-4" style={{ marginTop: "8mm" }}>
           <h1 style={{ fontSize: "33pt", fontWeight: 300, letterSpacing: "0.3em" }}>{title}</h1>
           <div className="flex-1 border-b border-[#555]" />
         </div>
 
         {/* Customer and number */}
-        <div className="flex justify-between" style={{ marginTop: "22mm", fontSize: "10pt", padding: "0 2mm" }}>
+        <div className="flex justify-between" style={{ marginTop: "9mm", fontSize: "10pt", padding: "0 2mm" }}>
           <div>
             <div className="font-bold" style={{ letterSpacing: "0.04em" }}>ISSUED TO:</div>
             <div className="whitespace-pre-line" style={{ letterSpacing: "0.04em" }}>
@@ -84,23 +86,24 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
         </div>
 
         {/* Items */}
-        <div style={{ marginTop: "26mm", minHeight: "75mm", marginLeft: "-3mm", marginRight: "-3mm" }}>
+        <div style={{ marginTop: "9mm", flex: "1 0 30mm", marginLeft: "-3mm", marginRight: "-3mm" }}>
           <table className="w-full" style={{ fontSize: "10pt", letterSpacing: "0.04em" }}>
             <thead>
               <tr className="border-b border-[#555]">
-                <th className="py-2 pl-[5mm] text-left font-normal">DESCRIPTION</th>
+                <th className="pb-2 pt-2 pl-[5mm] text-left font-normal">DESCRIPTION</th>
                 <th className="py-2 text-center font-normal">UNIT PRICE</th>
                 <th className="py-2 text-center font-normal">QTY</th>
                 <th className="py-2 pr-[3mm] text-right font-normal">TOTAL</th>
               </tr>
             </thead>
             <tbody>
+              <tr aria-hidden><td colSpan={4} style={{ height: "2mm" }} /></tr>
               {doc.lines.map((l) => (
                 <tr key={l.id}>
-                  <td className="pt-3 pl-[6mm]">{l.description}</td>
-                  <td className="pt-3 text-center tabular-nums">{l.show_unit_price ? money(l.unit_price_cents) : "-"}</td>
-                  <td className="pt-3 text-center tabular-nums">{l.quantity}</td>
-                  <td className="pt-3 pr-[3mm] text-right tabular-nums">{money(l.line_total_cents)}</td>
+                  <td className="pt-1 pl-[6mm]">{l.description}</td>
+                  <td className="pt-1 text-center tabular-nums">{l.show_unit_price ? money(l.unit_price_cents) : "-"}</td>
+                  <td className="pt-1 text-center tabular-nums">{l.quantity}</td>
+                  <td className="pt-1 pr-[3mm] text-right tabular-nums">{money(l.line_total_cents)}</td>
                 </tr>
               ))}
             </tbody>
@@ -137,6 +140,9 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
 
         {doc.notes && (
           <div className="whitespace-pre-line" style={{ marginTop: "6mm", fontSize: "9pt" }}>{doc.notes}</div>
+        )}
+        {!isInvoice && shop.quotation_message && (
+          <div className="font-semibold" style={{ marginTop: "5mm", fontSize: "10pt", letterSpacing: "0.02em" }}>{shop.quotation_message}</div>
         )}
         {shop.invoice_footer && <div style={{ marginTop: "4mm", fontSize: "9pt" }}>{shop.invoice_footer}</div>}
       </div>

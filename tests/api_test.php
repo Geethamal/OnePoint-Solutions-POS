@@ -210,6 +210,60 @@ check('voided expense no longer counted', ($list['total_cents'] ?? 0) === $baseT
 [$s, $r] = $admin->call('GET', "/reports/sales?from=$today&to=$today");
 check('sales report includes expenses', $s === 200 && $r['expenses']['total_cents'] === $list['total_cents'], $r['expenses'] ?? $r);
 
+echo "Import from Excel\n";
+$expHead = ['Date', 'Item', 'Category', 'Quantity', 'Unit price', 'Amount', 'Description', 'Paid by'];
+$expRows = [
+    ['20.09.2026', 'Import socket', 'Electrical', '4', '', '2,580', '', 'Cash'],
+    [],
+    ['21.09.2026', 'Import paint', 'Paint & repairs', '1.5', '700', '', '1L', 'bank transfer'],
+];
+[$s, $d] = $cash->call('POST', '/expenses/import', ['file_name' => 'x.xlsx', 'headers' => $expHead, 'rows' => $expRows]);
+check('cashier cannot import expenses (403)', $s === 403);
+[$s, $d] = $admin->call('POST', '/expenses/import', ['file_name' => 'x.xlsx', 'headers' => ['Date', 'Item'], 'rows' => $expRows]);
+check('missing columns reported, not ok', $s === 200 && $d['ok'] === false && $d['missing_columns'] === ['Category', 'Amount'], $d);
+$bad = $expRows;
+$bad[] = ['31.02.2026', '', 'X', '1', '', 'abc', '', 'cheque'];
+[$s, $d] = $admin->call('POST', '/expenses/import', ['file_name' => 'x.xlsx', 'headers' => $expHead, 'rows' => $bad]);
+$last = end($d['rows']);
+check('bad row: row number 5 and 4 errors, file not ok', $s === 200 && !$d['ok'] && $last['row'] === 5 && count($last['errors']) === 4, $d);
+check('empty row skipped, Excel row numbers kept (2, 4, 5)', array_column($d['rows'], 'row') === [2, 4, 5], array_column($d['rows'], 'row'));
+[$s, $d] = $admin->call('POST', '/expenses/import', ['file_name' => 'x.xlsx', 'headers' => $expHead, 'rows' => $bad, 'commit' => true]);
+check('import with errors refused (422), nothing saved', $s === 422);
+[$s, $d] = $admin->call('POST', '/expenses/import', ['file_name' => 'x.xlsx', 'headers' => $expHead, 'rows' => $expRows]);
+check('good file: preview ok, 2 rows, total 2,580 + 1,050 = 3,630.00', $s === 200 && $d['ok'] && $d['summary']['count'] === 2 && $d['summary']['total_cents'] === 363000, $d);
+[$s, $d] = $admin->call('POST', '/expenses/import', ['file_name' => 'x.xlsx', 'headers' => $expHead, 'rows' => $expRows, 'commit' => true]);
+check('good file imported (2)', $s === 200 && ($d['imported'] ?? 0) === 2, $d);
+[$s, $d] = $admin->call('POST', '/expenses/import', ['file_name' => 'x.xlsx', 'headers' => $expHead, 'rows' => $expRows]);
+check('same file again: warned as already saved', $s === 200 && str_contains(implode(' ', $d['rows'][0]['warnings']), 'already saved'), $d);
+
+$nm = '  ' . strtoupper($item['name']) . ' ';   // existing item, typed in capitals with extra spaces
+$glue = 'IMP-' . substr(uniqid(), -6);
+$stHead = ['Code', 'Name', 'Category', 'Unit', 'Cost price', 'Selling price', 'Quantity', 'Low stock level'];
+[$s, $d] = $admin->call('POST', '/stock/import', ['file_name' => 's.csv', 'headers' => $stHead, 'rows' => [
+    ['', $nm, '', '', '', '18.00', '5', ''],
+    [$glue, "Imported glue $glue", 'Stationery', 'pcs', '80', '120', '30', '5'],
+    ['', 'No price item', 'Stationery', '', '', '', '3', ''],
+]]);
+$r = $d['rows'] ?? [];
+check('stock preview: restock matched by name (capitals/spaces ignored), 10 -> 15', ($r[0]['action'] ?? '') === 'restock' && $r[0]['before'] === 10 && $r[0]['after'] === 15, $r[0] ?? null);
+check('price difference flagged (kept by default)', str_contains(implode(' ', $r[0]['warnings'] ?? []), '(kept)'), $r[0] ?? null);
+check('new item planned', ($r[1]['action'] ?? '') === 'new' && $r[1]['errors'] === [], $r[1] ?? null);
+check('new item without selling price is an error', in_array('Selling price is required for a new item.', $r[2]['errors'] ?? [], true), $r[2] ?? null);
+$stRows = [['', $nm, '', '', '', '18.00', '5', ''], [$glue, "Imported glue $glue", 'Stationery', 'pcs', '80', '120', '30', '5']];
+[$s, $d] = $admin->call('POST', '/stock/import', ['file_name' => 's.csv', 'headers' => $stHead, 'rows' => [...$stRows, $stRows[0]]]);
+check('same item twice in a file is an error', !$d['ok'] && str_contains(implode(' ', $d['rows'][2]['errors']), 'Same item as row 2'), $d['rows'][2] ?? null);
+[$s, $d] = $admin->call('POST', '/stock/import', ['file_name' => 's.csv', 'headers' => $stHead, 'rows' => $stRows, 'commit' => true, 'update_prices' => true]);
+check('stock import saved: 1 new + 1 restock', $s === 200 && $d['summary']['new_items'] === 1 && $d['summary']['restocks'] === 1, $d);
+$all = $admin->call('GET', '/stock')[1];
+$a = array_values(array_filter($all, fn ($x) => $x['id'] === $item['id']))[0] ?? [];
+$g = array_values(array_filter($all, fn ($x) => $x['sku'] === $glue))[0] ?? [];
+check('restocked 10 -> 15 and price updated to 18.00 (box ticked)', ($a['quantity'] ?? 0) === 15 && ($a['price_cents'] ?? 0) === 1800, $a);
+check('new item created with opening stock 30', ($g['quantity'] ?? 0) === 30 && ($g['price_cents'] ?? 0) === 12000, $g);
+[$s, $mv] = $admin->call('GET', "/stock/{$item['id']}/movements");
+check('restock recorded in item history as purchase from the file', ($mv[0]['reason'] ?? '') === 'purchase' && str_contains($mv[0]['note'] ?? '', 's.csv'), $mv[0] ?? null);
+[$s, $d] = $admin->call('POST', '/stock/import', ['file_name' => 's.csv', 'headers' => $stHead, 'rows' => [['NEW-' . $glue, "imported GLUE $glue", 'Stationery', '', '', '99', '1', '']]]);
+check('a new code with an existing name is refused (no duplicate items)', !$d['ok'] && str_contains(implode(' ', $d['rows'][0]['errors']), 'already exists'), $d['rows'][0] ?? null);
+
 echo "Logout and lockout\n";
 $cash->call('POST', '/auth/logout');
 [$s] = $cash->call('GET', '/invoices');

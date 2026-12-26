@@ -26,6 +26,8 @@ export interface Shop {
   social: string;
   bank_details: string;
   invoice_footer: string;
+  /** Printed on quotations only, e.g. the advance payment terms. */
+  quotation_message: string;
 }
 
 export interface Settings {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Choice } from "@/components/Choice";
+import { ImportPanel } from "@/components/ImportPanel";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { dmyTime, money, moneyInput, parseMoney } from "@/lib/format";
@@ -39,6 +40,7 @@ export default function InventoryPage() {
   const [adjNote, setAdjNote] = useState("");
   const [history, setHistory] = useState<{ item: StockItem; rows: Movement[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [formError, setFormError] = useState("");
 
   const load = useCallback(() => {
@@ -130,8 +132,15 @@ export default function InventoryPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Inventory</h1>
-        {isAdmin && <button className="btn-primary" onClick={() => openEdit("new")}>Add stock item</button>}
+        {isAdmin && (
+          <div className="flex gap-2">
+            {!showImport && <button className="btn-secondary" onClick={() => { setShowImport(true); setEditing(null); }}>Import from Excel</button>}
+            <button className="btn-primary" onClick={() => { setShowImport(false); openEdit("new"); }}>Add stock item</button>
+          </div>
+        )}
       </div>
+
+      {isAdmin && showImport && <ImportPanel kind="stock" onClose={() => setShowImport(false)} onImported={load} />}
 
       {lowCount > 0 && (
         <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">

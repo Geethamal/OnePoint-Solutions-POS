@@ -13,6 +13,8 @@ $dist = "$root\dist"
 Write-Host "Running price/money tests..." -ForegroundColor Cyan
 & "C:\xampp\php\php.exe" "$root\tests\pricing_test.php"
 if ($LASTEXITCODE -ne 0) { throw "Tests failed - not building." }
+& "C:\xampp\php\php.exe" "$root\tests\import_test.php"
+if ($LASTEXITCODE -ne 0) { throw "Import tests failed - not building." }
 
 Write-Host "Building website..." -ForegroundColor Cyan
 Push-Location "$root\frontend"

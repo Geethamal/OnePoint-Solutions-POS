@@ -62,6 +62,7 @@ function ShopForm({ initial }: { initial: Shop }) {
         {field("email", "Email")}
         {field("social", "Social media (e.g. @yourshop)")}
         {field("invoice_footer", "Footer message (optional)")}
+        {field("quotation_message", "Message on quotations (e.g. advance payment terms)")}
         <div className="sm:col-span-2">
           <label className="label" htmlFor="shop-bank">Bank details (one item per line)</label>
           <textarea id="shop-bank" className="input" rows={4} value={shop.bank_details}

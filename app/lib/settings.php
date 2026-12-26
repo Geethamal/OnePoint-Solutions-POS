@@ -32,7 +32,8 @@ function default_prices(): array
 function default_shop(): array
 {
     return ['name' => 'My Print Shop', 'tagline' => '', 'address' => '', 'phone' => '', 'email' => '',
-            'social' => '', 'bank_details' => '', 'invoice_footer' => ''];
+            'social' => '', 'bank_details' => '', 'invoice_footer' => '',
+            'quotation_message' => 'A 50% advance payment is required to confirm the work'];
 }
 
 function get_setting(string $name): ?array
@@ -103,5 +104,6 @@ function validate_shop(array $in): array
         'social'         => v_str($in['social'] ?? '', 'Social media handle', 0, 100),
         'bank_details'   => v_text_opt($in['bank_details'] ?? '', 'Bank details', 300) ?? '',
         'invoice_footer' => v_str($in['invoice_footer'] ?? '', 'Invoice footer', 0, 250),
+        'quotation_message' => v_str($in['quotation_message'] ?? '', 'Quotation message', 0, 250),
     ];
 }

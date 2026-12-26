@@ -63,6 +63,7 @@ export function PrintReceipt({ doc, shop }: { doc: Doc; shop: Shop }) {
         </>
       )}
       <div className="my-2 border-t border-dashed border-black" />
+      {doc.type === "quotation" && shop.quotation_message && <div className="mb-1 text-center font-bold">{shop.quotation_message}</div>}
       {shop.invoice_footer && <div className="text-center">{shop.invoice_footer}</div>}
     </div>
   );
