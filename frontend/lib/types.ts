@@ -81,6 +81,8 @@ export interface DocSummary {
   paid_cents: number;
   valid_until: string | null;
   created_at: string;
+  /** Set when an admin entered an old paper/PDF bill afterwards; created_at is then the bill's own date. */
+  entered_at: string | null;
   created_by_name: string;
 }
 
@@ -105,7 +107,17 @@ export interface Doc extends DocSummary {
   invoice_id: number | null;
   invoice_number: string | null;
   lines: DocLine[];
-  payments: { amount_cents: number; method: string; created_at: string; user_name: string }[];
+  payments: {
+    id: number;
+    amount_cents: number;
+    method: string;
+    created_at: string;
+    user_name: string;
+    /** Set when an admin undid this payment (it then no longer counts). */
+    undone_at: string | null;
+    undo_reason: string | null;
+    undone_by_name: string | null;
+  }[];
   change_due_cents?: number;
 }
 

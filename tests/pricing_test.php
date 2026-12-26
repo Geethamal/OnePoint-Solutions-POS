@@ -7,6 +7,7 @@ require __DIR__ . '/../app/lib/validate.php';
 require __DIR__ . '/../app/lib/settings.php';
 require __DIR__ . '/../app/lib/pricing.php';
 require __DIR__ . '/../app/lib/documents.php';
+require __DIR__ . '/../app/lib/import.php';
 
 $failures = 0;
 function check(string $name, mixed $actual, mixed $expected): void
@@ -139,6 +140,30 @@ check('nothing paid', apply_payment(720000, 0, null)['applied'], 0);
 
 echo "Numbering\n";
 check('5-digit number', format_number(118), '00118');
+
+echo "CSV import amounts and dates\n";
+check('2500 -> 250000 cents', import_money('2500'), 250000);
+check('2,500.00 -> 250000 cents', import_money('2,500.00'), 250000);
+check('Rs. 1,234.5 -> 123450 cents', import_money('Rs. 1,234.5'), 123450);
+check('0.07 -> 7 cents (no float rounding)', import_money('0.07'), 7);
+check('empty amount -> 0', import_money(''), 0);
+check('three decimals refused', import_money('10.005'), null);
+check('negative refused', import_money('-50'), null);
+check('text refused', import_money('abc'), null);
+check('10.12.2026 is 10 December', import_date('10.12.2026'), '2026-12-10');
+check('10/12/2026 is 10 December', import_date('10/12/2026'), '2026-12-10');
+check('2026-12-10 kept', import_date('2026-12-10'), '2026-12-10');
+check('31.02.2026 refused', import_date('31.02.2026'), null);
+check('12/31/2026 (US order) refused', import_date('12/31/2026'), null);
+$errs = [];
+check('typed total line kept exactly', import_line(['description' => 'Ticket book', 'quantity' => '3', 'line_total' => '1,000.00'], 2, $errs),
+      ['kind' => 'custom', 'description' => 'Ticket book', 'category' => 'Other', 'quantity' => 3,
+       'price_by' => 'total', 'total_cents' => 100000, 'show_unit_price' => false]);
+check('unit price line', import_line(['description' => 'Copies', 'quantity' => '50', 'unit_price' => '25', 'category' => 'printing'], 3, $errs),
+      ['kind' => 'custom', 'description' => 'Copies', 'category' => 'Printing', 'quantity' => 50, 'price_by' => 'unit', 'unit_price_cents' => 2500]);
+check('no errors so far', $errs, []);
+import_line(['description' => 'X', 'quantity' => '2', 'unit_price' => '100', 'line_total' => '150'], 4, $errs);
+check('unit x qty must match total', count($errs) === 1 && str_contains($errs[0], 'Row 4'), true);
 
 echo $failures === 0 ? "\nAll tests passed.\n" : "\n$failures test(s) FAILED.\n";
 exit($failures === 0 ? 0 : 1);

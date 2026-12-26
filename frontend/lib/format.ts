@@ -43,6 +43,11 @@ export function dmyTime(value: string | null | undefined): string {
   return `${dmy(value)} ${value.slice(11, 16)}`;
 }
 
+/** A bill's date: with the time for bills made in the system, date only for old bills entered later. */
+export function docDate(doc: { created_at: string; entered_at: string | null }): string {
+  return doc.entered_at ? dmy(doc.created_at) : dmyTime(doc.created_at);
+}
+
 /** Today as YYYY-MM-DD in the browser's (shop's) time zone. */
 export function isoDate(d: Date = new Date()): string {
   const y = d.getFullYear();

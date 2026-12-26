@@ -264,6 +264,184 @@ check('restock recorded in item history as purchase from the file', ($mv[0]['rea
 [$s, $d] = $admin->call('POST', '/stock/import', ['file_name' => 's.csv', 'headers' => $stHead, 'rows' => [['NEW-' . $glue, "imported GLUE $glue", 'Stationery', '', '', '99', '1', '']]]);
 check('a new code with an existing name is refused (no duplicate items)', !$d['ok'] && str_contains(implode(' ', $d['rows'][0]['errors']), 'already exists'), $d['rows'][0] ?? null);
 
+echo "Old bills entered later\n";
+$oldLine = ['kind' => 'custom', 'description' => 'Ticket book 100 pages', 'category' => 'Printing',
+            'price_by' => 'total', 'total_cents' => 250000, 'show_unit_price' => false, 'quantity' => 1];
+$d3 = date('Y-m-d', strtotime('-3 days'));
+$d5 = date('Y-m-d', strtotime('-5 days'));
+[$s, $set] = $admin->call('GET', '/settings');
+$nextInv = (int) $set['sequences']['invoice'];
+$nextQuo = (int) $set['sequences']['quotation'];
+$high = $nextInv + 50;
+
+$bankOn = fn (array $rep) => (int) (array_values(array_filter($rep['payments'] ?? [], fn ($p) => $p['method'] === 'bank'))[0]['total_cents'] ?? 0);
+[$s, $rBefore] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");
+[$s] = $cash->call('POST', '/invoices/old', ['number' => $high, 'date' => $d3, 'lines' => [$oldLine]]);
+check('cashier cannot enter old invoices (403)', $s === 403);
+
+[$s, $old] = $admin->call('POST', '/invoices/old', ['number' => $high, 'date' => $d3, 'lines' => [$oldLine],
+    'customer_name' => 'Old customer', 'paid_cents' => 125000, 'payment_method' => 'bank']);
+check('admin enters old invoice with its own number and date', $s === 200
+    && $old['number'] === str_pad((string) $high, 5, '0', STR_PAD_LEFT)
+    && str_starts_with($old['created_at'], $d3) && $old['entered_at'] !== null, $old);
+check('old invoice: part paid -> unpaid, balance 1,250.00, payment dated on the bill date',
+    ($old['status'] ?? '') === 'unpaid' && $old['balance_cents'] === 125000
+    && str_starts_with($old['payments'][0]['created_at'] ?? '', $d3), $old);
+[$s, $set] = $admin->call('GET', '/settings');
+check('numbering moves on past the old number', (int) $set['sequences']['invoice'] === $high + 1, $set['sequences']);
+
+[$s] = $admin->call('POST', '/invoices/old', ['number' => $high, 'date' => $d3, 'lines' => [$oldLine]]);
+check('same old number twice is refused (422)', $s === 422);
+[$s] = $admin->call('POST', '/invoices/old', ['number' => $high + 5, 'date' => date('Y-m-d', strtotime('+1 day')), 'lines' => [$oldLine]]);
+check('future date is refused (422)', $s === 422);
+[$s] = $admin->call('POST', '/invoices/old', ['number' => $high + 6, 'date' => $d3,
+    'lines' => [['kind' => 'lamination', 'size' => 'A4', 'quantity' => 1]]]);
+check('price-list lines are refused on old bills (422)', $s === 422);
+[$s, $set2] = $admin->call('GET', '/settings');
+check('refused old bills do not move numbering', (int) $set2['sequences']['invoice'] === $high + 1, $set2['sequences']);
+
+[$s, $gap] = $admin->call('POST', '/invoices/old', ['number' => $nextInv + 10, 'date' => $d5, 'lines' => [$oldLine],
+    'paid_cents' => 250000, 'payment_method' => 'cash']);
+check('a lower unused number (gap) can be filled in, paid in full', $s === 200 && $gap['status'] === 'paid', $gap);
+[$s, $set] = $admin->call('GET', '/settings');
+check('filling a gap does not change numbering', (int) $set['sequences']['invoice'] === $high + 1, $set['sequences']);
+
+[$s, $r] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");
+check('report on the bill date counts the old invoice and its payment', $s === 200
+    && $r['summary']['total_cents'] - $rBefore['summary']['total_cents'] === 250000
+    && $bankOn($r) - $bankOn($rBefore) === 125000, [$r['summary'], $rBefore['summary']]);
+
+[$s, $newInv] = $cash->call('POST', '/invoices', ['lines' => [['kind' => 'lamination', 'size' => 'A4', 'quantity' => 1]]]);
+check('next normal invoice continues after the old number', $s === 200
+    && $newInv['number'] === str_pad((string) ($high + 1), 5, '0', STR_PAD_LEFT) && $newInv['entered_at'] === null, $newInv);
+
+[$s, $oq] = $admin->call('POST', '/quotations/old', ['number' => $nextQuo + 3, 'date' => $d5, 'lines' => [$oldLine]]);
+check('admin enters old quotation; valid 14 days from its date', $s === 200 && $oq['status'] === 'open'
+    && $oq['valid_until'] === date('Y-m-d', strtotime("$d5 +14 days")) && str_starts_with($oq['created_at'], $d5), $oq);
+
+echo "CSV import of old bills\n";
+$dmy = fn (string $ymd) => date('d.m.Y', strtotime($ymd));
+$i1 = $high + 100;
+$i2 = $high + 101;
+$q1 = $nextQuo + 50;
+$head = "type,number,date,customer_name,customer_details,description,category,quantity,unit_price,line_total,show_unit_price,discount,amount_paid,payment_method,notes,valid_until\n";
+$good = $head
+    . "invoice,$i1,{$dmy($d3)},CSV Customer,\"12, Main Road | 0771234567\",Ticket book,Printing,1,,\"2,500.00\",no,,1250,bank,Advance note,\n"
+    . "invoice,$i2,{$dmy($d5)},ABC Stores,0112345678,A4 colour printouts,Printing,50,25.00,,,,,,,\n"
+    . "invoice,$i2,,,,Spiral binding,binding,2,150,,,,,,,\n"
+    . "quotation,$q1,{$dmy($d5)},XYZ School,,Bill books,Bill books,10,,15000,no,500,,,,\n";
+
+[$s, $set] = $admin->call('GET', '/settings');
+$seqBeforeImport = (int) $set['sequences']['invoice'];
+[$s] = $cash->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => true]);
+check('cashier cannot import (403)', $s === 403);
+
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => true]);
+$totals = array_column($chk['bills'] ?? [], 'total_cents');
+check('check: 3 bills, no problems, nothing saved yet', $s === 200 && $chk['bill_count'] === 3 && $chk['error_count'] === 0
+    && $chk['imported'] === false, $chk);
+check('check: totals 2,500.00 / 1,550.00 (2 lines) / 14,500.00 (after discount)', $totals === [250000, 155000, 1450000], $totals);
+[$s, $set] = $admin->call('GET', '/settings');
+check('check alone does not move numbering', (int) $set['sequences']['invoice'] === $seqBeforeImport, $set['sequences']);
+
+$bad = $head
+    . "invoice,$i1,{$dmy(date('Y-m-d', strtotime('+2 days')))},A,,X,Printing,1,100,,,,,,,\n"   // future date
+    . "invoice,$high,{$dmy($d3)},B,,X,Printing,1,100,,,,,,,\n"                                    // already in system
+    . "invoice,$i2,{$dmy($d3)},C,,X,Posters,1,100,,,,,,,\n"                                       // unknown category
+    . "invoice,$i2,{$dmy($d5)},C,,Y,Printing,1,100,,,,,,,\n"                                      // date differs within bill
+    . "quotation,$q1,{$dmy($d3)},D,,X,Printing,1,100,,,,50,cash,,\n";                             // paid on a quotation
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => $bad, 'dry_run' => true]);
+check('check finds every problem bill (4 of 4)', $s === 200 && $chk['error_count'] === 4, $chk);
+[$s] = $admin->call('POST', '/documents/import', ['csv' => $bad, 'dry_run' => false]);
+[$s2, $set] = $admin->call('GET', '/settings');
+check('import with problems is refused and saves nothing', $s === 422 && (int) $set['sequences']['invoice'] === $seqBeforeImport, [$s, $set['sequences']]);
+
+[$s, $imp] = $admin->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => false]);
+check('import saves all 3 bills', $s === 200 && $imp['imported'] === true && $imp['bill_count'] === 3, $imp);
+[$s, $found] = $admin->call('GET', '/invoices?q=' . str_pad((string) $i2, 5, '0', STR_PAD_LEFT));
+[$s, $doc] = $admin->call('GET', '/invoices/' . ($found[0]['id'] ?? 0));
+check('imported invoice: 2 lines, dated on its date, entered later', count($doc['lines'] ?? []) === 2
+    && str_starts_with($doc['created_at'] ?? '', $d5) && $doc['entered_at'] !== null && $doc['lines'][1]['category'] === 'Binding', $doc);
+[$s, $found] = $admin->call('GET', '/invoices?q=' . str_pad((string) $i1, 5, '0', STR_PAD_LEFT));
+[$s, $doc] = $admin->call('GET', '/invoices/' . ($found[0]['id'] ?? 0));
+check('imported invoice: address and phone on separate lines, part paid by bank on its date',
+    ($doc['customer_phone'] ?? '') === "12, Main Road\n0771234567" && $doc['status'] === 'unpaid'
+    && $doc['payments'][0]['method'] === 'bank' && str_starts_with($doc['payments'][0]['created_at'], $d3), $doc);
+[$s, $set] = $admin->call('GET', '/settings');
+check('numbering continues after the highest imported number', (int) $set['sequences']['invoice'] === $i2 + 1
+    && (int) $set['sequences']['quotation'] === $q1 + 1, $set['sequences']);
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => $good, 'dry_run' => true]);
+check('the same file again: every bill already in the system', $s === 200 && $chk['error_count'] === 3, $chk);
+[$s, $chk] = $admin->call('POST', '/documents/import', ['csv' => str_replace(',', ';', "type,number,date,description,quantity,unit_price\ninvoice,"
+    . ($i2 + 5) . ",{$dmy($d3)},Copies,2,10\n"), 'dry_run' => true]);
+check('semicolon CSV (Excel regional) is read', $s === 200 && $chk['error_count'] === 0 && $chk['bills'][0]['total_cents'] === 2000, $chk);
+[$s] = $admin->call('POST', '/documents/import', ['csv' => "type,number,colour\ninvoice,1,red\n", 'dry_run' => true]);
+check('unknown columns refused (422)', $s === 422);
+
+echo "Paid status (admin)\n";
+$yesterday = date('Y-m-d', strtotime('-1 day'));
+[$s, $rMid] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");   // includes the old invoice's 1,250.00 bank payment
+[$s] = $cash->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 125000, 'payment_method' => 'cash', 'paid_on' => $yesterday]);
+check('cashier cannot record a payment on an earlier date (403)', $s === 403);
+[$s] = $admin->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 125000, 'payment_method' => 'cash', 'paid_on' => $d5]);
+check('payment before the invoice date is refused (422)', $s === 422);
+[$s, $mp] = $admin->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 125000, 'payment_method' => 'cash', 'paid_on' => $yesterday]);
+$lastPay = end($mp['payments']);
+check('mark as paid on a past date: paid, payment dated that day', $s === 200 && $mp['status'] === 'paid'
+    && str_starts_with($lastPay['created_at'] ?? '', $yesterday), $mp);
+[$s] = $cash->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => 'Mistake']);
+check('cashier cannot mark as unpaid (403)', $s === 403);
+[$s] = $admin->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => '']);
+check('mark as unpaid needs a reason (422)', $s === 422);
+[$s, $un] = $admin->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => 'Recorded by mistake']);
+check('mark as unpaid: unpaid, nothing paid, payments kept but undone', $s === 200 && $un['status'] === 'unpaid'
+    && $un['paid_cents'] === 0 && count($un['payments']) === 2
+    && count(array_filter($un['payments'], fn ($p) => $p['undone_at'] !== null)) === 2, $un);
+[$s] = $admin->call('POST', "/invoices/{$old['id']}/unpaid", ['reason' => 'Again']);
+check('mark as unpaid with no payments left is refused (409)', $s === 409);
+[$s, $r] = $admin->call('GET', "/reports/sales?from=$d3&to=$d3");
+check('undone payments no longer count in the report', $s === 200 && $bankOn($rMid) - $bankOn($r) === 125000, [$r['payments'] ?? $r, $rMid['payments'] ?? null]);
+[$s, $pd] = $admin->call('POST', "/invoices/{$old['id']}/payments", ['amount_cents' => 250000, 'payment_method' => 'card']);
+$payId = end($pd['payments'])['id'] ?? 0;
+[$s] = $cash->call('POST', "/payments/$payId/undo", ['reason' => 'Wrong card']);
+check('cashier cannot undo a payment (403)', $s === 403);
+[$s, $ud] = $admin->call('POST', "/payments/$payId/undo", ['reason' => 'Wrong card']);
+check('undo one payment: back to unpaid, balance 2,500.00', $s === 200 && $ud['status'] === 'unpaid' && $ud['balance_cents'] === 250000, $ud);
+[$s] = $admin->call('POST', "/payments/$payId/undo", ['reason' => 'Twice']);
+check('the same payment cannot be undone twice (409)', $s === 409);
+
+echo "Quotation to invoice (admin)\n";
+[$s, $cq] = $cash->call('POST', '/quotations', ['lines' => [$oldLine]]);
+[$s, $ci] = $cash->call('POST', "/quotations/{$cq['id']}/convert", []);
+check('cashier converts a quotation (next number, today)', $s === 200 && $ci['quotation_id'] === $cq['id']
+    && $ci['entered_at'] === null, $ci);
+[$s, $cq2] = $cash->call('POST', '/quotations', ['lines' => [$oldLine]]);
+[$s] = $cash->call('POST', "/quotations/{$cq2['id']}/convert", ['number' => $high + 200, 'date' => $today]);
+check('cashier cannot choose the invoice number (403)', $s === 403);
+[$s] = $admin->call('POST', "/quotations/{$oq['id']}/convert", ['number' => $high, 'date' => $d3]);
+check('convert with a number already used is refused (422)', $s === 422);
+[$s] = $admin->call('POST', "/quotations/{$oq['id']}/convert", ['number' => $high + 200, 'date' => date('Y-m-d', strtotime("$d5 -1 day"))]);
+check('invoice date before the quotation date is refused (422)', $s === 422);
+[$s, $oc] = $admin->call('POST', "/quotations/{$oq['id']}/convert", ['number' => $high + 200, 'date' => $d3,
+    'paid_cents' => 250000, 'payment_method' => 'cash']);
+check('admin converts an old quotation with the paper bill number and date', $s === 200
+    && $oc['number'] === str_pad((string) ($high + 200), 5, '0', STR_PAD_LEFT) && str_starts_with($oc['created_at'], $d3)
+    && $oc['entered_at'] !== null && $oc['status'] === 'paid' && str_starts_with($oc['payments'][0]['created_at'], $d3), $oc);
+
+[$s, $qs] = $admin->call('GET', '/quotations?q=' . str_pad((string) $q1, 5, '0', STR_PAD_LEFT));
+$q1Id = $qs[0]['id'] ?? 0;
+[$s] = $cash->call('POST', "/quotations/$q1Id/link", ['invoice_number' => $i1]);
+check('cashier cannot link a quotation (403)', $s === 403);
+[$s] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => 9_999_999]);
+check('link to an invoice that is not in the system is refused (422)', $s === 422);
+[$s] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => (int) $ci['number']]);
+check('link to an invoice already linked to another quotation is refused (422)', $s === 422);
+[$s, $lk] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => $i1]);
+check('admin links an old quotation to its old invoice', $s === 200 && $lk['status'] === 'converted'
+    && $lk['invoice_number'] === str_pad((string) $i1, 5, '0', STR_PAD_LEFT), $lk);
+[$s] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => $i1]);
+check('a linked quotation cannot be linked again (409)', $s === 409);
+
 echo "Logout and lockout\n";
 $cash->call('POST', '/auth/logout');
 [$s] = $cash->call('GET', '/invoices');

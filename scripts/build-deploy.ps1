@@ -13,7 +13,7 @@ $dist = "$root\dist"
 Write-Host "Running price/money tests..." -ForegroundColor Cyan
 & "C:\xampp\php\php.exe" "$root\tests\pricing_test.php"
 if ($LASTEXITCODE -ne 0) { throw "Tests failed - not building." }
-& "C:\xampp\php\php.exe" "$root\tests\import_test.php"
+& "C:\xampp\php\php.exe" "$root\tests\sheet_import_test.php"
 if ($LASTEXITCODE -ne 0) { throw "Import tests failed - not building." }
 
 Write-Host "Building website..." -ForegroundColor Cyan
@@ -21,6 +21,10 @@ Push-Location "$root\frontend"
 npm run build
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Website build failed." }
 Pop-Location
+
+Write-Host "Fixing page prefetch file names (Windows build)..." -ForegroundColor Cyan
+& "C:\xampp\php\php.exe" "$root\scripts\fix-prefetch-files.php" "$root\frontend\out"
+if ($LASTEXITCODE -ne 0) { throw "Prefetch file fix failed - not packaging." }
 
 Write-Host "Locking inline scripts (CSP fingerprints)..." -ForegroundColor Cyan
 & "C:\xampp\php\php.exe" "$root\scripts\csp-hashes.php" "$root\frontend\out"

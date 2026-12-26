@@ -87,11 +87,18 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
 
         {/* Items */}
         <div style={{ marginTop: "9mm", flex: "1 0 30mm", marginLeft: "-3mm", marginRight: "-3mm" }}>
-          <table className="w-full" style={{ fontSize: "10pt", letterSpacing: "0.04em" }}>
+          {/* Fixed widths for the number columns, so a long description wraps instead of squeezing them together. */}
+          <table className="w-full table-fixed" style={{ fontSize: "10pt", letterSpacing: "0.04em" }}>
+            <colgroup>
+              <col />
+              <col style={{ width: "32mm" }} />
+              <col style={{ width: "22mm" }} />
+              <col style={{ width: "38mm" }} />
+            </colgroup>
             <thead>
               <tr className="border-b border-[#555]">
                 <th className="pb-2 pt-2 pl-[5mm] text-left font-normal">DESCRIPTION</th>
-                <th className="py-2 text-center font-normal">UNIT PRICE</th>
+                <th className="py-2 text-center font-normal whitespace-nowrap">UNIT PRICE</th>
                 <th className="py-2 text-center font-normal">QTY</th>
                 <th className="py-2 pr-[3mm] text-right font-normal">TOTAL</th>
               </tr>
@@ -100,7 +107,7 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
               <tr aria-hidden><td colSpan={4} style={{ height: "2mm" }} /></tr>
               {doc.lines.map((l) => (
                 <tr key={l.id}>
-                  <td className="pt-1 pl-[6mm]">{l.description}</td>
+                  <td className="pt-1 pr-[3mm] pl-[6mm] break-words">{l.description}</td>
                   <td className="pt-1 text-center tabular-nums">{l.show_unit_price ? money(l.unit_price_cents) : "-"}</td>
                   <td className="pt-1 text-center tabular-nums">{l.quantity}</td>
                   <td className="pt-1 pr-[3mm] text-right tabular-nums">{money(l.line_total_cents)}</td>

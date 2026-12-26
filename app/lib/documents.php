@@ -98,36 +98,47 @@ function create_invoice(array $in, array $user): array
     return get_document('invoice', $id);
 }
 
-/** Saves an invoice. Must run inside a transaction. */
-function insert_invoice(array $priced, array $meta, array $payment, array $user, ?int $quotationId = null): int
+/**
+ * Saves an invoice. Must run inside a transaction.
+ * $old = ['number' => '00127', 'date' => '2026-12-10'] for an old bill entered later (see enter_old_document);
+ * null for a normal new invoice (next number, today's date).
+ */
+function insert_invoice(array $priced, array $meta, array $payment, array $user, ?int $quotationId = null,
+                        ?array $old = null): int
 {
     $pdo = db();
-    $number = next_number('invoice');
+    $number = $old['number'] ?? next_number('invoice');
     $status = $payment['applied'] >= $priced['total_cents'] ? 'paid' : 'unpaid';
+    $billDate = $old === null ? null : $old['date'] . ' 00:00:00';
 
     $pdo->prepare(
         'INSERT INTO documents (type, number, status, customer_name, customer_phone, notes, subtotal_cents, discount_cents,
-            total_cents, paid_cents, tendered_cents, change_cents, quotation_id, created_by)
-         VALUES (\'invoice\', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            total_cents, paid_cents, tendered_cents, change_cents, quotation_id, created_by, created_at, entered_at)
+         VALUES (\'invoice\', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP),
+                 IF(? IS NULL, NULL, CURRENT_TIMESTAMP))'
     )->execute([$number, $status, $meta['customer_name'], $meta['customer_phone'], $meta['notes'],
                 $priced['subtotal_cents'], $priced['discount_cents'], $priced['total_cents'],
-                $payment['applied'], $payment['tendered'], $payment['change'], $quotationId, $user['id']]);
+                $payment['applied'], $payment['tendered'], $payment['change'], $quotationId, $user['id'],
+                $billDate, $billDate]);
     $id = (int) $pdo->lastInsertId();
 
     insert_lines($id, $priced['lines']);
 
-    foreach ($priced['lines'] as $line) {
+    foreach ($old === null ? $priced['lines'] : [] as $line) {
         if ($line['stock_item_id'] !== null) {
             change_stock($line['stock_item_id'], -$line['quantity'], 'sale', $id, (int) $user['id']);
         }
     }
 
     if ($payment['applied'] > 0) {
-        $pdo->prepare('INSERT INTO payments (document_id, amount_cents, method, user_id) VALUES (?, ?, ?, ?)')
-            ->execute([$id, $payment['applied'], $payment['method'], $user['id']]);
+        // An old bill's payment is dated on the bill's date, so reports show the money in the right week.
+        $pdo->prepare('INSERT INTO payments (document_id, amount_cents, method, user_id, created_at)
+                       VALUES (?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))')
+            ->execute([$id, $payment['applied'], $payment['method'], $user['id'], $billDate]);
     }
 
-    audit('invoice_created', 'document', $id, ['number' => $number, 'total_cents' => $priced['total_cents']]);
+    audit($old === null ? 'invoice_created' : 'old_invoice_entered', 'document', $id,
+          ['number' => $number, 'total_cents' => $priced['total_cents']] + ($old === null ? [] : ['date' => $old['date']]));
     audit_sensitive_lines($id, $number, $priced);
     return $id;
 }
@@ -173,26 +184,146 @@ function create_quotation(array $in, array $user): array
         ? v_date($in['valid_until'], 'Valid until')
         : date('Y-m-d', strtotime('+' . QUOTE_VALID_DAYS . ' days'));
 
-    $id = transaction(function (PDO $pdo) use ($priced, $meta, $validUntil, $user) {
-        $number = next_number('quotation');
-        $pdo->prepare(
-            'INSERT INTO documents (type, number, status, customer_name, customer_phone, notes, subtotal_cents,
-                discount_cents, total_cents, valid_until, created_by)
-             VALUES (\'quotation\', ?, \'open\', ?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([$number, $meta['customer_name'], $meta['customer_phone'], $meta['notes'],
-                    $priced['subtotal_cents'], $priced['discount_cents'], $priced['total_cents'], $validUntil, $user['id']]);
-        $id = (int) $pdo->lastInsertId();
-        insert_lines($id, $priced['lines']);
-        audit('quotation_created', 'document', $id, ['number' => $number, 'total_cents' => $priced['total_cents']]);
-        return $id;
-    });
+    $id = transaction(fn () => insert_quotation($priced, $meta, $validUntil, $user));
     return get_document('quotation', $id);
+}
+
+/** Saves a quotation. Must run inside a transaction. $old: see insert_invoice. */
+function insert_quotation(array $priced, array $meta, string $validUntil, array $user, ?array $old = null): int
+{
+    $pdo = db();
+    $number = $old['number'] ?? next_number('quotation');
+    $billDate = $old === null ? null : $old['date'] . ' 00:00:00';
+    $pdo->prepare(
+        'INSERT INTO documents (type, number, status, customer_name, customer_phone, notes, subtotal_cents,
+            discount_cents, total_cents, valid_until, created_by, created_at, entered_at)
+         VALUES (\'quotation\', ?, \'open\', ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP),
+                 IF(? IS NULL, NULL, CURRENT_TIMESTAMP))'
+    )->execute([$number, $meta['customer_name'], $meta['customer_phone'], $meta['notes'],
+                $priced['subtotal_cents'], $priced['discount_cents'], $priced['total_cents'], $validUntil, $user['id'],
+                $billDate, $billDate]);
+    $id = (int) $pdo->lastInsertId();
+    insert_lines($id, $priced['lines']);
+    audit($old === null ? 'quotation_created' : 'old_quotation_entered', 'document', $id,
+          ['number' => $number, 'total_cents' => $priced['total_cents']] + ($old === null ? [] : ['date' => $old['date']]));
+    return $id;
+}
+
+/**
+ * Admin only: enter an old paper/PDF invoice or quotation with its original number and date.
+ * - Typed lines only (old prices are typed exactly; today's price list and stock are not used).
+ * - The number must not be in the system yet. If it is at or past the next number, numbering moves on after it.
+ * - The date can't be in the future. Reports count the bill (and its payment) on that date.
+ */
+function enter_old_document(string $type, array $in, array $user): array
+{
+    $bill = check_old_document($type, $in);
+    $id = transaction(fn () => save_old_document($bill, $user));
+    return get_document($type, $id);
+}
+
+/**
+ * Step 1 for an old bill: check everything that doesn't need the database (number, date, typed lines, prices,
+ * customer, payment). Throws ApiError with a plain message on the first problem. Also used by the CSV import.
+ */
+function check_old_document(string $type, array $in): array
+{
+    $label = $type === 'invoice' ? 'Invoice' : 'Quotation';
+    $number = v_int($in['number'] ?? null, "$label number", 1, 9_999_999);
+    $date = v_date($in['date'] ?? null, 'Date');
+    if ($date > date('Y-m-d')) {
+        invalid('Date', 'The date cannot be in the future.');
+    }
+    if ($date < '2000-01-01') {
+        invalid('Date', 'Please check the date.');
+    }
+    $lines = $in['lines'] ?? null;
+    if (!is_array($lines) || $lines === []) {
+        invalid('Lines', 'Add at least one line.');
+    }
+    foreach ($lines as $line) {
+        if (!is_array($line) || ($line['kind'] ?? null) !== 'custom') {
+            invalid('Lines', 'Old bills can only have typed items, with the price exactly as on the paper bill.');
+        }
+    }
+
+    $priced = preview_document($in);
+    $meta = customer_fields($in);
+    $payment = null;
+    $validUntil = '';
+    if ($type === 'invoice') {
+        $payment = apply_payment($priced['total_cents'], $in['paid_cents'] ?? 0, $in['payment_method'] ?? null);
+    } else {
+        $validUntil = isset($in['valid_until']) && $in['valid_until'] !== ''
+            ? v_date($in['valid_until'], 'Valid until')
+            : date('Y-m-d', strtotime($date . ' +' . QUOTE_VALID_DAYS . ' days'));
+    }
+    return compact('type', 'label', 'number', 'date', 'priced', 'meta', 'payment', 'validUntil');
+}
+
+/** True if this invoice/quotation number is already in the system. */
+function document_number_used(string $type, int $number): bool
+{
+    $stmt = db()->prepare('SELECT COUNT(*) FROM documents WHERE type = ? AND CAST(number AS UNSIGNED) = ?');
+    $stmt->execute([$type, $number]);
+    return (int) $stmt->fetchColumn() > 0;
+}
+
+/**
+ * Step 2 for an old bill (from check_old_document): save it. Must run inside a transaction.
+ * Refuses a used number; moves numbering on if the number is at or past the next one.
+ */
+function save_old_document(array $bill, array $user): int
+{
+    $old = ['number' => claim_old_number($bill['type'], $bill['number']), 'date' => $bill['date']];
+    return $bill['type'] === 'invoice'
+        ? insert_invoice($bill['priced'], $bill['meta'], $bill['payment'], $user, null, $old)
+        : insert_quotation($bill['priced'], $bill['meta'], $bill['validUntil'], $user, $old);
+}
+
+/**
+ * Reserve a hand-typed (old) number. Must run inside a transaction.
+ * Refuses a used number; moves numbering on if the number is at or past the next one.
+ * @return string the number as printed, e.g. "00127"
+ */
+function claim_old_number(string $type, int $number): string
+{
+    $pdo = db();
+    $label = $type === 'invoice' ? 'Invoice' : 'Quotation';
+    // Lock the counter so a new bill being saved at the same moment can't take this number.
+    $stmt = $pdo->prepare('SELECT next_value FROM sequences WHERE name = ? FOR UPDATE');
+    $stmt->execute([$type]);
+    $next = (int) $stmt->fetchColumn();
+
+    if (document_number_used($type, $number)) {
+        invalid("$label number", "$label " . format_number($number) . ' is already in the system.');
+    }
+    if ($number >= $next) {
+        $pdo->prepare('UPDATE sequences SET next_value = ? WHERE name = ?')->execute([$number + 1, $type]);
+        audit('numbering_changed', 'sequence', null,
+              ['type' => $type, 'next' => $number + 1, 'reason' => 'old ' . $type . ' ' . format_number($number) . ' entered']);
+    }
+    return format_number($number);
 }
 
 /** Turn a quotation into an invoice at the quoted prices. */
 function convert_quotation(int $id, array $in, array $user): array
 {
-    $invoiceId = transaction(function (PDO $pdo) use ($id, $in, $user) {
+    // Optional (admin): the invoice number and date from the paper/PDF bill, instead of the next number and today.
+    $oldNumber = null;
+    $oldDate = null;
+    if (($in['number'] ?? '') !== '' && ($in['number'] ?? null) !== null) {
+        if (($user['role'] ?? '') !== 'admin') {
+            throw new ApiError(403, 'Only an admin can choose the invoice number and date.');
+        }
+        $oldNumber = v_int($in['number'], 'Invoice number', 1, 9_999_999);
+        $oldDate = v_date($in['date'] ?? null, 'Invoice date');
+        if ($oldDate > date('Y-m-d')) {
+            invalid('Invoice date', 'The invoice date cannot be in the future.');
+        }
+    }
+
+    $invoiceId = transaction(function (PDO $pdo) use ($id, $in, $user, $oldNumber, $oldDate) {
         $stmt = $pdo->prepare("SELECT * FROM documents WHERE id = ? AND type = 'quotation' FOR UPDATE");
         $stmt->execute([$id]);
         $quote = $stmt->fetch() ?: throw new ApiError(404, 'Quotation not found.');
@@ -226,12 +357,51 @@ function convert_quotation(int $id, array $in, array $user): array
         ];
         $payment = apply_payment($priced['total_cents'], $in['paid_cents'] ?? 0, $in['payment_method'] ?? null);
 
-        $invoiceId = insert_invoice($priced, $meta, $payment, $user, $id);
+        $old = null;
+        if ($oldNumber !== null) {
+            if ($oldDate < substr($quote['created_at'], 0, 10)) {
+                invalid('Invoice date', 'The invoice date cannot be before the quotation date ('
+                    . date('d.m.Y', strtotime($quote['created_at'])) . ').');
+            }
+            $old = ['number' => claim_old_number('invoice', $oldNumber), 'date' => $oldDate];
+        }
+        $invoiceId = insert_invoice($priced, $meta, $payment, $user, $id, $old);
         $pdo->prepare("UPDATE documents SET status = 'converted', invoice_id = ? WHERE id = ?")->execute([$invoiceId, $id]);
         audit('quotation_converted', 'document', $id, ['number' => $quote['number'], 'invoice_id' => $invoiceId]);
         return $invoiceId;
     });
     return get_document('invoice', $invoiceId);
+}
+
+/**
+ * Admin only: the quotation was already turned into an invoice outside the system (e.g. both are old bills).
+ * Marks the quotation converted and links the two, without creating anything new.
+ */
+function link_quotation(int $id, array $in, array $user): array
+{
+    $number = v_int($in['invoice_number'] ?? null, 'Invoice number', 1, 9_999_999);
+    transaction(function (PDO $pdo) use ($id, $number) {
+        $stmt = $pdo->prepare("SELECT id, number, status FROM documents WHERE id = ? AND type = 'quotation' FOR UPDATE");
+        $stmt->execute([$id]);
+        $quote = $stmt->fetch() ?: throw new ApiError(404, 'Quotation not found.');
+        if ($quote['status'] !== 'open') {
+            throw new ApiError(409, 'This quotation has already been converted to an invoice.');
+        }
+        $stmt = $pdo->prepare("SELECT id, number, status, quotation_id FROM documents
+                               WHERE type = 'invoice' AND CAST(number AS UNSIGNED) = ? FOR UPDATE");
+        $stmt->execute([$number]);
+        $inv = $stmt->fetch() ?: invalid('Invoice number', 'Invoice ' . format_number($number) . ' is not in the system. Enter or import it first.');
+        if ($inv['status'] === 'void') {
+            invalid('Invoice number', 'Invoice ' . $inv['number'] . ' is void.');
+        }
+        if ($inv['quotation_id'] !== null) {
+            invalid('Invoice number', 'Invoice ' . $inv['number'] . ' is already linked to another quotation.');
+        }
+        $pdo->prepare("UPDATE documents SET status = 'converted', invoice_id = ? WHERE id = ?")->execute([$inv['id'], $id]);
+        $pdo->prepare('UPDATE documents SET quotation_id = ? WHERE id = ?')->execute([$id, $inv['id']]);
+        audit('quotation_linked', 'document', $id, ['number' => $quote['number'], 'invoice_number' => $inv['number']]);
+    });
+    return get_document('quotation', $id);
 }
 
 /** Admin only. Marks an invoice void, puts sold stock back, and records who and why. */
@@ -261,9 +431,10 @@ function void_invoice(int $id, array $in, array $user): array
 function add_payment(int $id, array $in, array $user): array
 {
     $change = transaction(function (PDO $pdo) use ($id, $in, $user) {
-        $stmt = $pdo->prepare("SELECT id, number, status, total_cents, paid_cents FROM documents WHERE id = ? AND type = 'invoice' FOR UPDATE");
+        $stmt = $pdo->prepare("SELECT id, number, status, total_cents, paid_cents, created_at FROM documents WHERE id = ? AND type = 'invoice' FOR UPDATE");
         $stmt->execute([$id]);
         $doc = $stmt->fetch() ?: throw new ApiError(404, 'Invoice not found.');
+        $paidAt = payment_date($in['paid_on'] ?? null, substr($doc['created_at'], 0, 10), $user);
         if ($doc['status'] === 'void') {
             throw new ApiError(409, 'This invoice is void.');
         }
@@ -278,12 +449,106 @@ function add_payment(int $id, array $in, array $user): array
         $paid = (int) $doc['paid_cents'] + $payment['applied'];
         $pdo->prepare('UPDATE documents SET paid_cents = ?, status = ? WHERE id = ?')
             ->execute([$paid, $paid >= (int) $doc['total_cents'] ? 'paid' : 'unpaid', $id]);
-        $pdo->prepare('INSERT INTO payments (document_id, amount_cents, method, user_id) VALUES (?, ?, ?, ?)')
-            ->execute([$id, $payment['applied'], $payment['method'], $user['id']]);
-        audit('payment_received', 'document', $id, ['number' => $doc['number'], 'amount_cents' => $payment['applied'], 'method' => $payment['method']]);
+        $pdo->prepare('INSERT INTO payments (document_id, amount_cents, method, user_id, created_at)
+                       VALUES (?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))')
+            ->execute([$id, $payment['applied'], $payment['method'], $user['id'], $paidAt]);
+        audit('payment_received', 'document', $id, ['number' => $doc['number'], 'amount_cents' => $payment['applied'],
+              'method' => $payment['method']] + ($paidAt === null ? [] : ['paid_on' => substr($paidAt, 0, 10)]));
         return $payment['change'];
     });
     return get_document('invoice', $id) + ['change_due_cents' => $change];
+}
+
+/**
+ * When a payment was received. Empty or today = now. An earlier date (e.g. an old bill that was paid back then)
+ * is admin only, and can't be before the invoice's own date or in the future.
+ * @return string|null "Y-m-d 00:00:00" for an earlier date, null for now
+ */
+function payment_date(mixed $paidOn, string $invoiceDate, array $user): ?string
+{
+    if ($paidOn === null || $paidOn === '' || $paidOn === date('Y-m-d')) {
+        return null;
+    }
+    if (($user['role'] ?? '') !== 'admin') {
+        throw new ApiError(403, 'Only an admin can record a payment on an earlier date.');
+    }
+    $date = v_date($paidOn, 'Paid on');
+    if ($date > date('Y-m-d')) {
+        invalid('Paid on', 'The payment date cannot be in the future.');
+    }
+    if ($date < $invoiceDate) {
+        invalid('Paid on', 'The payment date cannot be before the invoice date (' . date('d.m.Y', strtotime($invoiceDate)) . ').');
+    }
+    return $date . ' 00:00:00';
+}
+
+/** Recalculate an invoice's paid amount and status from its payments that are not undone. In a transaction. */
+function refresh_paid(int $invoiceId): void
+{
+    $pdo = db();
+    $stmt = $pdo->prepare('SELECT COALESCE(SUM(amount_cents), 0) FROM payments WHERE document_id = ? AND undone_at IS NULL');
+    $stmt->execute([$invoiceId]);
+    $paid = (int) $stmt->fetchColumn();
+    $pdo->prepare("UPDATE documents SET paid_cents = ?, status = IF(? >= total_cents, 'paid', 'unpaid') WHERE id = ?")
+        ->execute([$paid, $paid, $invoiceId]);
+}
+
+/** Lock an invoice that payments may be undone on. */
+function lock_invoice_for_undo(int $id): array
+{
+    $stmt = db()->prepare("SELECT id, number, status FROM documents WHERE id = ? AND type = 'invoice' FOR UPDATE");
+    $stmt->execute([$id]);
+    $doc = $stmt->fetch() ?: throw new ApiError(404, 'Invoice not found.');
+    if ($doc['status'] === 'void') {
+        throw new ApiError(409, 'This invoice is void.');
+    }
+    return $doc;
+}
+
+/** Admin only: undo one payment recorded by mistake. It is kept, crossed out, and no longer counts. */
+function undo_payment(int $paymentId, array $in, array $user): array
+{
+    $reason = v_str($in['reason'] ?? null, 'Reason', 3, 255);
+    $invoiceId = transaction(function (PDO $pdo) use ($paymentId, $reason, $user) {
+        $stmt = $pdo->prepare('SELECT id, document_id, amount_cents, method, undone_at FROM payments WHERE id = ?');
+        $stmt->execute([$paymentId]);
+        $p = $stmt->fetch() ?: throw new ApiError(404, 'Payment not found.');
+        $doc = lock_invoice_for_undo((int) $p['document_id']);
+        $stmt = $pdo->prepare('SELECT undone_at FROM payments WHERE id = ? FOR UPDATE');
+        $stmt->execute([$paymentId]);
+        if ($stmt->fetchColumn() !== null) {
+            throw new ApiError(409, 'This payment has already been undone.');
+        }
+        $pdo->prepare('UPDATE payments SET undone_at = CURRENT_TIMESTAMP, undone_by = ?, undo_reason = ? WHERE id = ?')
+            ->execute([$user['id'], $reason, $paymentId]);
+        refresh_paid((int) $doc['id']);
+        audit('payment_undone', 'document', (int) $doc['id'], ['number' => $doc['number'], 'payment_id' => $paymentId,
+              'amount_cents' => (int) $p['amount_cents'], 'method' => $p['method'], 'reason' => $reason]);
+        return (int) $doc['id'];
+    });
+    return get_document('invoice', $invoiceId);
+}
+
+/** Admin only: "mark as unpaid" = undo every payment of the invoice, with one reason. */
+function mark_unpaid(int $id, array $in, array $user): array
+{
+    $reason = v_str($in['reason'] ?? null, 'Reason', 3, 255);
+    transaction(function (PDO $pdo) use ($id, $reason, $user) {
+        $doc = lock_invoice_for_undo($id);
+        $stmt = $pdo->prepare('SELECT id, amount_cents FROM payments WHERE document_id = ? AND undone_at IS NULL FOR UPDATE');
+        $stmt->execute([$id]);
+        $payments = $stmt->fetchAll();
+        if ($payments === []) {
+            throw new ApiError(409, 'This invoice has no payments to undo.');
+        }
+        $pdo->prepare('UPDATE payments SET undone_at = CURRENT_TIMESTAMP, undone_by = ?, undo_reason = ?
+                       WHERE document_id = ? AND undone_at IS NULL')
+            ->execute([$user['id'], $reason, $id]);
+        refresh_paid($id);
+        audit('marked_unpaid', 'document', $id, ['number' => $doc['number'], 'reason' => $reason,
+              'amount_cents' => array_sum(array_map(fn ($p) => (int) $p['amount_cents'], $payments))]);
+    });
+    return get_document('invoice', $id);
 }
 
 function fetch_lines(int $documentId): array
@@ -315,8 +580,10 @@ function get_document(string $type, int $id): array
     }, fetch_lines($id));
 
     $stmt = db()->prepare(
-        'SELECT p.amount_cents, p.method, p.created_at, u.full_name AS user_name
-         FROM payments p JOIN users u ON u.id = p.user_id WHERE p.document_id = ? ORDER BY p.id'
+        'SELECT p.id, p.amount_cents, p.method, p.created_at, u.full_name AS user_name,
+                p.undone_at, p.undo_reason, x.full_name AS undone_by_name
+         FROM payments p JOIN users u ON u.id = p.user_id LEFT JOIN users x ON x.id = p.undone_by
+         WHERE p.document_id = ? ORDER BY p.id'
     );
     $stmt->execute([$id]);
     $doc['payments'] = $stmt->fetchAll();
@@ -350,7 +617,7 @@ function list_documents(string $type): array
 
     $stmt = db()->prepare(
         'SELECT d.id, d.number, d.status, d.customer_name, d.customer_phone, d.total_cents, d.paid_cents,
-                d.valid_until, d.created_at, u.full_name AS created_by_name
+                d.valid_until, d.created_at, d.entered_at, u.full_name AS created_by_name
          FROM documents d JOIN users u ON u.id = d.created_by
          WHERE ' . implode(' AND ', $where) . ' ORDER BY d.id DESC LIMIT 300'
     );

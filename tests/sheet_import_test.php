@@ -6,7 +6,7 @@ date_default_timezone_set('Asia/Colombo');
 require __DIR__ . '/../app/lib/http.php';
 require __DIR__ . '/../app/lib/validate.php';
 require __DIR__ . '/../app/lib/expenses.php';
-require __DIR__ . '/../app/lib/import.php';
+require __DIR__ . '/../app/lib/sheet_import.php';
 
 $failures = 0;
 function check(string $name, mixed $actual, mixed $expected): void
@@ -42,25 +42,25 @@ $m = import_map_columns(['Code', 'Category'], STOCK_IMPORT_COLUMNS);
 check('stock: missing Name and Quantity reported', $m['missing'], ['Name', 'Quantity']);
 
 echo "Money\n";
-check('plain number', import_money('1250', 'Amount'), 125000);
-check('commas and cents', import_money('1,250.50', 'Amount'), 125050);
-check('Rs. prefix', import_money('Rs. 700', 'Amount'), 70000);
-check('LKR prefix', import_money('LKR 15494.29', 'Amount'), 1549429);
-check('Excel float noise rounded', import_money('15494.290000000001', 'Amount'), 1549429);
-check('one decimal', import_money('0.5', 'Amount'), 50);
-check('empty is null', import_money('', 'Amount'), null);
-check_error('negative refused', fn () => import_money('-50', 'Amount'), 'Amount must be an amount');
-check_error('three decimals refused', fn () => import_money('12.345', 'Amount'), 'Amount must be an amount');
-check_error('text refused', fn () => import_money('free', 'Amount'), 'Amount must be an amount');
-check_error('formula text refused', fn () => import_money('=SUM(A1:A3)', 'Amount'), 'Amount must be an amount');
+check('plain number', sheet_money('1250', 'Amount'), 125000);
+check('commas and cents', sheet_money('1,250.50', 'Amount'), 125050);
+check('Rs. prefix', sheet_money('Rs. 700', 'Amount'), 70000);
+check('LKR prefix', sheet_money('LKR 15494.29', 'Amount'), 1549429);
+check('Excel float noise rounded', sheet_money('15494.290000000001', 'Amount'), 1549429);
+check('one decimal', sheet_money('0.5', 'Amount'), 50);
+check('empty is null', sheet_money('', 'Amount'), null);
+check_error('negative refused', fn () => sheet_money('-50', 'Amount'), 'Amount must be an amount');
+check_error('three decimals refused', fn () => sheet_money('12.345', 'Amount'), 'Amount must be an amount');
+check_error('text refused', fn () => sheet_money('free', 'Amount'), 'Amount must be an amount');
+check_error('formula text refused', fn () => sheet_money('=SUM(A1:A3)', 'Amount'), 'Amount must be an amount');
 
 echo "Dates\n";
-check('25.09.2026', import_date('25.09.2026', 'Date'), '2026-09-25');
-check('5/9/2026', import_date('5/9/2026', 'Date'), '2026-09-05');
-check('2026-09-25', import_date('2026-09-25', 'Date'), '2026-09-25');
-check('Excel day number 46290', import_date('46290', 'Date'), '2026-09-25');
-check_error('31.02.2026 is not a real date', fn () => import_date('31.02.2026', 'Date'), 'not a real date');
-check_error('words refused', fn () => import_date('last Monday', 'Date'), 'must be a date');
+check('25.09.2026', sheet_date('25.09.2026', 'Date'), '2026-09-25');
+check('5/9/2026', sheet_date('5/9/2026', 'Date'), '2026-09-05');
+check('2026-09-25', sheet_date('2026-09-25', 'Date'), '2026-09-25');
+check('Excel day number 46290', sheet_date('46290', 'Date'), '2026-09-25');
+check_error('31.02.2026 is not a real date', fn () => sheet_date('31.02.2026', 'Date'), 'not a real date');
+check_error('words refused', fn () => sheet_date('last Monday', 'Date'), 'must be a date');
 
 echo "Whole numbers\n";
 check('5', import_int('5', 'Quantity', 0, 100, 0), 5);
