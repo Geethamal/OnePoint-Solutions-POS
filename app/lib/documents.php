@@ -66,6 +66,7 @@ function customer_fields(array $in): array
     return [
         'customer_name'  => v_str_opt($in['customer_name'] ?? null, 'Customer name', 100),
         'customer_phone' => v_text_opt($in['customer_phone'] ?? null, 'Customer phone', 100),
+        'customer_address' => v_text_opt($in['customer_address'] ?? null, 'Customer address', 250),
         'notes'          => v_text_opt($in['notes'] ?? null, 'Notes', 500),
     ];
 }
@@ -110,13 +111,17 @@ function insert_invoice(array $priced, array $meta, array $payment, array $user,
     $number = $old['number'] ?? next_number('invoice');
     $status = $payment['applied'] >= $priced['total_cents'] ? 'paid' : 'unpaid';
     $billDate = $old === null ? null : $old['date'] . ' 00:00:00';
+    // Only a new bill made today updates the customer's saved details; old bills and conversions just link.
+    $customerId = link_customer($meta, (int) $user['id'], $old === null && $quotationId === null);
 
     $pdo->prepare(
-        'INSERT INTO documents (type, number, status, customer_name, customer_phone, notes, subtotal_cents, discount_cents,
+        'INSERT INTO documents (type, number, status, customer_name, customer_phone, customer_address, customer_id, notes,
+            subtotal_cents, discount_cents,
             total_cents, paid_cents, tendered_cents, change_cents, quotation_id, created_by, created_at, entered_at)
-         VALUES (\'invoice\', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP),
+         VALUES (\'invoice\', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP),
                  IF(? IS NULL, NULL, CURRENT_TIMESTAMP))'
-    )->execute([$number, $status, $meta['customer_name'], $meta['customer_phone'], $meta['notes'],
+    )->execute([$number, $status, $meta['customer_name'], $meta['customer_phone'], $meta['customer_address'] ?? null,
+                $customerId, $meta['notes'],
                 $priced['subtotal_cents'], $priced['discount_cents'], $priced['total_cents'],
                 $payment['applied'], $payment['tendered'], $payment['change'], $quotationId, $user['id'],
                 $billDate, $billDate]);
@@ -194,12 +199,14 @@ function insert_quotation(array $priced, array $meta, string $validUntil, array 
     $pdo = db();
     $number = $old['number'] ?? next_number('quotation');
     $billDate = $old === null ? null : $old['date'] . ' 00:00:00';
+    $customerId = link_customer($meta, (int) $user['id'], $old === null);
     $pdo->prepare(
-        'INSERT INTO documents (type, number, status, customer_name, customer_phone, notes, subtotal_cents,
-            discount_cents, total_cents, valid_until, created_by, created_at, entered_at)
-         VALUES (\'quotation\', ?, \'open\', ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP),
+        'INSERT INTO documents (type, number, status, customer_name, customer_phone, customer_address, customer_id, notes,
+            subtotal_cents, discount_cents, total_cents, valid_until, created_by, created_at, entered_at)
+         VALUES (\'quotation\', ?, \'open\', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP),
                  IF(? IS NULL, NULL, CURRENT_TIMESTAMP))'
-    )->execute([$number, $meta['customer_name'], $meta['customer_phone'], $meta['notes'],
+    )->execute([$number, $meta['customer_name'], $meta['customer_phone'], $meta['customer_address'] ?? null,
+                $customerId, $meta['notes'],
                 $priced['subtotal_cents'], $priced['discount_cents'], $priced['total_cents'], $validUntil, $user['id'],
                 $billDate, $billDate]);
     $id = (int) $pdo->lastInsertId();
@@ -353,6 +360,7 @@ function convert_quotation(int $id, array $in, array $user): array
         $meta = [
             'customer_name'  => $quote['customer_name'],
             'customer_phone' => $quote['customer_phone'],
+            'customer_address' => $quote['customer_address'],
             'notes'          => $quote['notes'],
         ];
         $payment = apply_payment($priced['total_cents'], $in['paid_cents'] ?? 0, $in['payment_method'] ?? null);
@@ -610,9 +618,9 @@ function list_documents(string $type): array
     }
     if ($q = query_param('q')) {
         $q = v_str($q, 'Search', 1, 100);
-        $where[] = '(d.number LIKE ? OR d.customer_name LIKE ? OR d.customer_phone LIKE ?)';
+        $where[] = '(d.number LIKE ? OR d.customer_name LIKE ? OR d.customer_phone LIKE ? OR d.customer_address LIKE ?)';
         $like = '%' . addcslashes($q, '%_\\') . '%';
-        array_push($params, $like, $like, $like);
+        array_push($params, $like, $like, $like, $like);
     }
 
     $stmt = db()->prepare(

@@ -63,6 +63,14 @@ function routes(): array
         ['POST', '/quotations/{id}/link', fn (int $id) => link_quotation($id, body(), require_admin())],
         ['POST', '/quotations/{id}/convert', fn (int $id) => convert_quotation($id, body(), require_login())],
 
+        // --- Customers (lookup/search: anyone making a bill; the rest: admin) ---
+        ['GET',  '/customers/lookup', fn () => lookup_customer(require_login())],
+        ['GET',  '/customers/search', fn () => search_customers(require_login())],
+        ['GET',  '/customers', function () { require_admin(); return list_customers(); }],
+        ['POST', '/customers/find-in-bills', fn () => find_customers_in_bills(body(), require_admin())],
+        ['GET',  '/customers/{id}', function (int $id) { require_admin(); return get_customer($id); }],
+        ['PUT',  '/customers/{id}', fn (int $id) => update_customer($id, body(), require_admin())],
+
         // --- Inventory ---
         ['GET',  '/stock', function () {
             $user = require_login();

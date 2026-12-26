@@ -17,6 +17,7 @@ Version 1 is built and tested locally. It is **not yet in daily use and not yet 
 |---|---|
 | Invoices | Done: create, print A4 and 80 mm receipt, part payments, record later payment, void (admin) |
 | Quotations | Done: create, print A4, convert to invoice at the quoted prices |
+| Customers | Done (2026-12-27): `customers` table (one per phone number, `phone_key` = last 9 digits of the first number), bills link via `documents.customer_id` and keep their own copy of name/phone/`customer_address`. New invoice/quotation: phone first (looked up as typed, fills empty name/address), "Choose customer" search, summary box (orders, unpaid, notes; spent for admin) to help decide a manual discount. Only a new bill made today updates the saved details; old bills and conversions only link. Customers tab (admin only): list sorted by spent/orders/last order, customer page with totals, history, notes, edit, "New invoice for this customer". "Find customers in existing bills" = preview then link, all-or-nothing. Cashiers: lookup/search only (max 20 results). Address prints on A4 and receipt. Live DB needs `007_customers.sql` **before** the code is deployed |
 | Price calculators | Done: photocopy/printout, leaflets, business cards, lamination, stock items, typed items |
 | Inventory | Done: items, stock in, corrections with reason, auto-deduct on sale, restore on void, history, low-stock warning. Category is a dropdown; admins add new ones with "+" (saved in the `settings` row `stock_categories`, merged with categories already used by items; no DB migration) |
 | Excel/CSV import | Done (admin only): Expenses and Inventory "Import from Excel". Template download (.xlsx, with a "How to fill" sheet), column check, row-by-row check with Excel row numbers, preview, then all-or-nothing import. Inventory rows matching an existing item (by Code, else by name ignoring case/spaces) are restocks (`purchase` movement); others are new items. Prices of existing items change only if "Also update prices" is ticked. Expenses already saved (same date+item+amount) are warned about |
@@ -71,8 +72,9 @@ print-pos/
   database/001_schema.sql   all tables; 002_expenses.sql adds expenses; 003_leaflets.sql adds the leaflet line type;
                             004_total_price.sql adds price_by + show_unit_price to lines; 005_old_documents.sql adds documents.entered_at;
                             006_payment_undo.sql adds payments.undone_at/undone_by/undo_reason
+                            007_customers.sql adds customers + documents.customer_address/customer_id
                             (+ local-setup.sql: SECRET, git-ignored). New DB changes = new numbered file, applied in order.
-  tests/               pricing_test.php (money logic), sheet_import_test.php (Excel/CSV import rules), api_test.php (end-to-end; TEST DATABASE ONLY)
+  tests/               pricing_test.php (money logic), sheet_import_test.php (Excel/CSV import rules), customer_test.php (phone matching), api_test.php (end-to-end; TEST DATABASE ONLY)
   scripts/             start-dev.ps1, build-deploy.ps1 (makes dist/public_html.zip + dist/pos-app.zip),
                        fix-prefetch-files.php (Next.js Windows bug: nested __next.* folders → flat names, else 404),
                        make-password-sql.php (SQL to set a password in phpMyAdmin when there is no Terminal)
@@ -83,7 +85,7 @@ print-pos/
 ## Commands (run in the project folder)
 
 - Start for testing: `powershell -ExecutionPolicy Bypass -File scripts\start-dev.ps1`, then open http://localhost:3000 (start MySQL in XAMPP Control Panel first)
-- Money tests: `C:\xampp\php\php.exe tests\pricing_test.php`; import rules: `C:\xampp\php\php.exe tests\sheet_import_test.php` (both run by build-deploy.ps1)
+- Money tests: `C:\xampp\php\php.exe tests\pricing_test.php`; import rules: `C:\xampp\php\php.exe tests\sheet_import_test.php`; phone matching: `tests\customer_test.php` (all run by build-deploy.ps1)
 - API tests: ONLY against a separate test server on port **8001**, started with `POS_CONFIG_FILE` pointing to a test-database config. The script refuses any other port; the real system uses 8000. Test database: `print_pos_test` on the same local MariaDB, account `pos_test@127.0.0.1` with rights on that database only (config file kept in the session scratchpad; if it is gone, recreate the DB from database/*.sql, a new pos_test password, and users admin/admin-password-1 and cashier/cashier-pass-1 via create-user.php with POS_CONFIG_FILE set). (On 2026-12-05 a run accidentally hit the real system on 8000 and left 3 failed-login log entries for `admin`/`cashier`; nothing else changed.)
 - Frontend checks (in `frontend\`): `npx tsc --noEmit`, `npx eslint .`, `npm run build`
 - Package for cPanel (manual fallback): `powershell -ExecutionPolicy Bypass -File scripts\build-deploy.ps1`

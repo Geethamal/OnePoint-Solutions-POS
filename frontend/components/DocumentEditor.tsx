@@ -8,6 +8,8 @@ import { isoDate, money, parseMoney, rs } from "@/lib/format";
 import type { Doc, DocType, LineInput, Preview } from "@/lib/types";
 import { useSettings } from "@/lib/useSettings";
 import { Choice } from "./Choice";
+import { CustomerFields, NO_CUSTOMER, type CustomerInput } from "./CustomerFields";
+import { PREFILL_KEY } from "@/lib/phone";
 import { LineBuilder } from "./LineBuilder";
 
 type Method = "cash" | "card" | "bank";
@@ -25,8 +27,17 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
 
   const [lines, setLines] = useState<{ key: number; input: LineInput }[]>([]);
   const nextKey = useRef(1);
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
+  // "New invoice/quotation for this customer" on the Customers page leaves the customer in sessionStorage.
+  const [customer, setCustomer] = useState<CustomerInput>(() => {
+    if (typeof window === "undefined") return NO_CUSTOMER;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(PREFILL_KEY) ?? "null");
+      return saved ? { ...NO_CUSTOMER, ...saved } : NO_CUSTOMER;
+    } catch {
+      return NO_CUSTOMER;
+    }
+  });
+  useEffect(() => sessionStorage.removeItem(PREFILL_KEY), []);
   const [notes, setNotes] = useState("");
   const [discount, setDiscount] = useState("");
   const [paid, setPaid] = useState("");
@@ -86,8 +97,9 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
     const body: Record<string, unknown> = {
       lines: inputs,
       discount_cents: discountCents,
-      customer_name: customerName,
-      customer_phone: customerPhone,
+      customer_name: customer.name,
+      customer_phone: customer.phone,
+      customer_address: customer.address,
       notes,
     };
     if (old) {
@@ -204,18 +216,7 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
             </div>
           )}
 
-          <div className="card space-y-3">
-            <h2 className="font-display font-bold">Customer</h2>
-            <div>
-              <label className="label" htmlFor="cname">Name</label>
-              <input id="cname" className="input" value={customerName} maxLength={100}
-                placeholder="Leave empty for walk-in" onChange={(e) => setCustomerName(e.target.value)} />
-            </div>
-            <div>
-              <label className="label" htmlFor="cphone">Phone number(s)</label>
-              <textarea id="cphone" className="input" rows={2} value={customerPhone} maxLength={100}
-                placeholder={"0701234567\n0771234567 (WhatsApp)"} onChange={(e) => setCustomerPhone(e.target.value)} />
-            </div>
+          <CustomerFields value={customer} onChange={setCustomer}>
             <div>
               <label className="label" htmlFor="notes">Notes (printed)</label>
               <textarea id="notes" className="input" rows={2} value={notes} maxLength={500}
@@ -227,7 +228,7 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
                 <input id="valid" type="date" className="input" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
               </div>
             )}
-          </div>
+          </CustomerFields>
 
           <div className="card space-y-3">
             <div className="flex justify-between text-sm"><span>Subtotal</span><span className="tabular-nums">{rs(preview?.subtotal_cents ?? 0)}</span></div>

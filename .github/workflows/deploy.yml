@@ -46,6 +46,9 @@ jobs:
       - name: Excel/CSV import rule tests
         run: php tests/sheet_import_test.php
 
+      - name: Customer phone matching tests
+        run: php tests/customer_test.php
+
       - name: Set up Node
         uses: actions/setup-node@v5
         with:

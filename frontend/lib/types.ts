@@ -93,6 +93,8 @@ export interface DocLine extends PricedLine {
 
 export interface Doc extends DocSummary {
   type: DocType;
+  customer_address: string | null;
+  customer_id: number | null;
   notes: string | null;
   subtotal_cents: number;
   discount_cents: number;
@@ -133,4 +135,61 @@ export interface StockItem {
   low_stock_level: number;
   is_active: boolean;
   is_low: boolean;
+}
+
+/** A saved customer as seen while making a bill. spent_cents is only sent to admins. */
+export interface TillCustomer {
+  id: number;
+  name: string | null;
+  phone: string;
+  address: string | null;
+  notes: string | null;
+  orders: number;
+  unpaid_cents: number;
+  last_order: string | null;
+  spent_cents?: number;
+}
+
+/** A row on the Customers tab (admin). */
+export interface CustomerRow {
+  id: number;
+  name: string | null;
+  phone: string;
+  address: string | null;
+  orders: number;
+  spent_cents: number;
+  unpaid_cents: number;
+  last_order: string | null;
+}
+
+/** One customer's page (admin). */
+export interface CustomerDetail {
+  id: number;
+  name: string | null;
+  phone: string;
+  address: string | null;
+  notes: string | null;
+  created_at: string;
+  created_by_name: string;
+  updated_at: string | null;
+  totals: {
+    orders: number;
+    spent_cents: number;
+    unpaid_cents: number;
+    average_cents: number;
+    quotations: number;
+    quotations_converted: number;
+    first_order: string | null;
+    last_order: string | null;
+  };
+  documents: {
+    id: number;
+    type: DocType;
+    number: string;
+    status: DocStatus;
+    total_cents: number;
+    paid_cents: number;
+    created_at: string;
+    entered_at: string | null;
+  }[];
 }

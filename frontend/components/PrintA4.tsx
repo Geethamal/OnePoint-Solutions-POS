@@ -62,6 +62,7 @@ export function PrintA4({ doc, shop }: { doc: Doc; shop: Shop }) {
             <div className="font-bold" style={{ letterSpacing: "0.04em" }}>ISSUED TO:</div>
             <div className="whitespace-pre-line" style={{ letterSpacing: "0.04em" }}>
               {doc.customer_name ?? "Cash customer"}
+              {doc.customer_address ? `\n${doc.customer_address}` : ""}
               {doc.customer_phone ? `\n${doc.customer_phone}` : ""}
             </div>
           </div>

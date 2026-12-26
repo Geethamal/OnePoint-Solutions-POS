@@ -11,6 +11,7 @@ const NAV = [
   { href: "/invoices", label: "Invoices" },
   { href: "/quotations/new", label: "New quotation" },
   { href: "/quotations", label: "Quotations" },
+  { href: "/customers", label: "Customers", admin: true },
   { href: "/inventory", label: "Inventory" },
   { href: "/expenses", label: "Expenses" },
   { href: "/reports", label: "Sales reports", admin: true },

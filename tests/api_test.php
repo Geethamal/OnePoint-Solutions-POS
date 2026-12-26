@@ -456,6 +456,103 @@ check('admin links an old quotation to its old invoice', $s === 200 && $lk['stat
 [$s] = $admin->call('POST', "/quotations/$q1Id/link", ['invoice_number' => $i1]);
 check('a linked quotation cannot be linked again (409)', $s === 409);
 
+echo "Customers\n";
+$digits = (string) random_int(10_000_000, 99_999_999);
+$ph = "07$digits";                                            // e.g. 0712345678
+$spaced = substr($ph, 0, 3) . ' ' . substr($ph, 3, 3) . ' ' . substr($ph, 6);
+$plus = '+94 ' . substr($ph, 1);
+$line = ['kind' => 'custom', 'description' => 'Customer test', 'category' => 'Printing', 'unit_price_cents' => 10000, 'quantity' => 2];
+$cash->login($cashUser, $cashPass);
+
+[$s, $c1] = $cash->call('POST', '/invoices', ['lines' => [$line], 'customer_name' => 'Test Cust', 'customer_phone' => $spaced,
+    'customer_address' => "1 Main St\nKandy", 'paid_cents' => 20000, 'payment_method' => 'cash']);
+check('invoice with a new phone adds a customer and keeps the address', $s === 200 && $c1['customer_id'] !== null
+    && $c1['customer_address'] === "1 Main St\nKandy", $c1);
+$custId = (int) $c1['customer_id'];
+[$s, $lk] = $cash->call('GET', '/customers/lookup?phone=' . urlencode($plus));
+check('cashier lookup by +94 form finds them (name, address, 1 order)', $s === 200 && ($lk['id'] ?? 0) === $custId
+    && $lk['name'] === 'Test Cust' && $lk['address'] === "1 Main St\nKandy" && $lk['orders'] === 1, $lk);
+check('cashier lookup does not show money spent', is_array($lk) && !array_key_exists('spent_cents', $lk), $lk);
+[$s, $lk] = $admin->call('GET', "/customers/lookup?phone=$ph");
+check('admin lookup shows money spent', $s === 200 && ($lk['spent_cents'] ?? null) === 20000, $lk);
+[$s, $lk] = $cash->call('GET', '/customers/lookup?phone=0700000');
+check('lookup of a short number = no customer', $s === 200 && $lk === null, $lk);
+
+[$s, $cq] = $cash->call('POST', '/quotations', ['lines' => [$line], 'customer_name' => 'Test Cust Ltd', 'customer_phone' => $ph]);
+check('quotation with the same number (other format) links to the same customer', $s === 200 && (int) $cq['customer_id'] === $custId, $cq);
+[$s, $lk] = $cash->call('GET', "/customers/lookup?phone=$ph");
+check('new bill updates the saved name; empty address does not wipe it', ($lk['name'] ?? '') === 'Test Cust Ltd'
+    && $lk['address'] === "1 Main St\nKandy", $lk);
+
+[$s, $c2] = $cash->call('POST', '/invoices', ['lines' => [$line], 'customer_name' => 'Test Cust Ltd', 'customer_phone' => $ph]);
+[$s, $lk] = $cash->call('GET', "/customers/lookup?phone=$ph");
+check('unpaid invoice shows in the customer unpaid amount', ($lk['unpaid_cents'] ?? 0) === 20000 && $lk['orders'] === 2, $lk);
+
+[$s, $old] = $admin->call('POST', '/invoices/old', ['number' => random_int(5_000_000, 5_999_999), 'date' => '2025-01-15',
+    'lines' => [$line], 'customer_name' => 'Old Name', 'customer_phone' => $ph]);
+[$s2, $lk] = $cash->call('GET', "/customers/lookup?phone=$ph");
+check('old bill entered later links to the customer but does not change their name', $s === 200
+    && (int) $old['customer_id'] === $custId && ($lk['name'] ?? '') === 'Test Cust Ltd', [$old['customer_id'] ?? null, $lk]);
+
+[$s, $conv] = $cash->call('POST', "/quotations/{$cq['id']}/convert", []);
+check('converted quotation: invoice keeps the customer', $s === 200 && (int) $conv['customer_id'] === $custId, $conv);
+
+[$s, $walk] = $cash->call('POST', '/invoices', ['lines' => [$line], 'customer_name' => 'Walk in', 'customer_phone' => '12345']);
+check('short phone number = walk-in, no customer', $s === 200 && $walk['customer_id'] === null, $walk);
+[$s] = $cash->call('POST', '/invoices', ['lines' => [$line], 'customer_address' => str_repeat('a', 251)]);
+check('address longer than 250 characters refused (422)', $s === 422);
+
+[$s, $found] = $cash->call('GET', '/customers/search?q=' . urlencode('cust ltd'));
+check('cashier search by part of the name finds them', $s === 200 && in_array($custId, array_column($found, 'id'), true), $found);
+[$s, $found] = $cash->call('GET', '/customers/search?q=' . substr($ph, 3, 5));
+check('search by part of the number finds them', $s === 200 && in_array($custId, array_column($found, 'id'), true), $found);
+[$s] = $cash->call('GET', '/customers/search?q=a');
+check('search needs at least 2 characters (422)', $s === 422);
+
+[$s] = $cash->call('GET', '/customers');
+check('cashier cannot open the customer list (403)', $s === 403);
+[$s] = $cash->call('GET', "/customers/$custId");
+check('cashier cannot open a customer page (403)', $s === 403);
+[$s] = $cash->call('PUT', "/customers/$custId", ['phone' => $ph, 'name' => 'x']);
+check('cashier cannot edit a customer (403)', $s === 403);
+[$s] = $cash->call('POST', '/customers/find-in-bills', ['commit' => false]);
+check('cashier cannot run find-in-bills (403)', $s === 403);
+
+[$s, $list] = $admin->call('GET', '/customers?sort=spent&q=' . $ph);
+$row = $list[0] ?? [];
+check('admin list: orders, spent and unpaid', $s === 200 && ($row['id'] ?? 0) === $custId && $row['orders'] === 4
+    && $row['spent_cents'] === 20000 && $row['unpaid_cents'] === 60000, $row);
+[$s, $cd] = $admin->call('GET', "/customers/$custId");
+check('admin customer page: history of 5 bills and totals', $s === 200 && count($cd['documents']) === 5
+    && $cd['totals']['quotations_converted'] === 1 && $cd['totals']['average_cents'] === 20000 && $cd['totals']['first_order'] === '2025-01-15 00:00:00', $cd['totals'] ?? $cd);
+[$s] = $admin->call('GET', '/customers?sort=nonsense');
+check('bad sort refused (422)', $s === 422);
+
+$ph2 = '07' . random_int(10_000_000, 99_999_999);
+$cash->call('POST', '/invoices', ['lines' => [$line], 'customer_name' => 'Second Cust', 'customer_phone' => $ph2]);
+[$s] = $admin->call('PUT', "/customers/$custId", ['name' => 'Test Cust Ltd', 'phone' => $ph2]);
+check('editing to another customer\'s phone number is refused (422)', $s === 422);
+[$s] = $admin->call('PUT', "/customers/$custId", ['name' => 'Test Cust Ltd', 'phone' => '123']);
+check('editing to a phone without 9 digits is refused (422)', $s === 422);
+[$s, $cd] = $admin->call('PUT', "/customers/$custId", ['name' => 'Test Cust Ltd', 'phone' => "$ph\n0112345678 (office)",
+    'address' => '2 New Rd', 'notes' => 'Regular - 5% on bulk']);
+check('admin edits details and notes', $s === 200 && $cd['notes'] === 'Regular - 5% on bulk' && $cd['address'] === '2 New Rd', $cd);
+[$s, $doc] = $admin->call('GET', "/invoices/{$c1['id']}");
+check('editing a customer does not change their old bill', $doc['customer_address'] === "1 Main St\nKandy"
+    && $doc['customer_name'] === 'Test Cust', $doc);
+[$s, $lk] = $cash->call('GET', "/customers/lookup?phone=$ph");
+check('cashier sees the note while making a bill', ($lk['notes'] ?? '') === 'Regular - 5% on bulk', $lk);
+
+[$s, $pre] = $admin->call('POST', '/customers/find-in-bills', ['commit' => false]);
+check('find-in-bills preview changes nothing', $s === 200 && $pre['committed'] === false, $pre);
+[$s, $done] = $admin->call('POST', '/customers/find-in-bills', ['commit' => true]);
+check('find-in-bills commit links every old bill', $s === 200 && $done['committed'] === true
+    && $done['bills_linked'] === $pre['bills_linked'], [$pre, $done]);
+[$s, $again] = $admin->call('POST', '/customers/find-in-bills', ['commit' => false]);
+check('running it again finds nothing more to do', $s === 200 && $again['bills_linked'] === 0, $again);
+[$s, $q] = $admin->call('GET', '/invoices?q=' . urlencode('1 Main St'));
+check('invoice search also searches the address', $s === 200 && in_array($c1['id'], array_column($q, 'id'), true));
+
 echo "Logout and lockout\n";
 $cash->call('POST', '/auth/logout');
 [$s] = $cash->call('GET', '/invoices');

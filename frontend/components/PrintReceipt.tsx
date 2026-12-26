@@ -40,6 +40,7 @@ export function PrintReceipt({ doc, shop }: { doc: Doc; shop: Shop }) {
       <div className={row}><span>Date</span><span>{docDate(doc)}</span></div>
       <div className={row}><span>Cashier</span><span>{doc.created_by_name}</span></div>
       {doc.customer_name && <div className={row}><span>Customer</span><span>{doc.customer_name}</span></div>}
+      {doc.customer_address && <div className="whitespace-pre-line text-right">{doc.customer_address}</div>}
       {doc.status === "void" && <div className="mt-1 text-center font-bold">*** VOID ***</div>}
       <div className="my-2 border-t border-dashed border-black" />
       {doc.lines.map((l) => (
