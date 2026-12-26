@@ -69,6 +69,8 @@ function routes(): array
             return list_stock($user['role'] === 'admin' && query_param('all') === '1');
         }],
         ['POST', '/stock', fn () => create_stock_item(body(), require_admin())],
+        ['GET',  '/stock/categories', function () { require_login(); return stock_categories(); }],
+        ['POST', '/stock/categories', fn () => add_stock_category(body(), require_admin())],
         ['POST', '/stock/import', fn () => import_stock(body(), require_admin())],
         ['PUT',  '/stock/{id}', fn (int $id) => update_stock_item($id, body(), require_admin())],
         ['POST', '/stock/{id}/adjust', fn (int $id) => adjust_stock($id, body(), require_admin())],

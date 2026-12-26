@@ -86,6 +86,20 @@ $admin = new Client($base);
 check('admin can log in', $s === 200);
 
 echo "Inventory\n";
+// Stock categories ("+" button)
+$cat = 'Test category ' . uniqid();
+[$s] = $cash->call('POST', '/stock/categories', ['name' => $cat]);
+check('cashier cannot add a category (403)', $s === 403);
+[$s] = $admin->call('POST', '/stock/categories', ['name' => '   ']);
+check('empty category name refused (422)', $s === 422);
+[$s, $d] = $admin->call('POST', '/stock/categories', ['name' => $cat]);
+check('admin adds a category', $s === 200 && $d['name'] === $cat && in_array($cat, $d['categories'], true), $d);
+[$s, $d] = $admin->call('POST', '/stock/categories', ['name' => strtoupper($cat)]);
+check('same category in capitals is not added twice', $s === 200 && $d['name'] === $cat
+    && count(array_filter($d['categories'], fn ($c) => strcasecmp($c, $cat) === 0)) === 1, $d);
+[$s, $d] = $cash->call('GET', '/stock/categories');
+check('cashier can read the category list', $s === 200 && in_array($cat, $d, true), $d);
+
 [$s, $item] = $admin->call('POST', '/stock', ['name' => 'Test A4 ream ' . uniqid(), 'category' => 'Paper', 'unit' => 'ream',
     'price_cents' => 150000, 'cost_cents' => 120000, 'low_stock_level' => 2, 'quantity' => 10]);
 check('admin adds stock item with 10 in stock', $s === 200 && $item['quantity'] === 10, $item);

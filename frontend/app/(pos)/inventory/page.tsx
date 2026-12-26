@@ -19,7 +19,7 @@ interface Movement {
   user_name: string;
 }
 
-const EMPTY = { sku: "", name: "", category: "Stationery", unit: "pcs", cost: "", price: "", low: "0", qty: "0" };
+const EMPTY = { sku: "", name: "", category: "", unit: "pcs", cost: "", price: "", low: "0", qty: "0" };
 
 export default function InventoryPage() {
   const { user } = useAuth();
@@ -42,17 +42,41 @@ export default function InventoryPage() {
   const [busy, setBusy] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [formError, setFormError] = useState("");
+  const [categories, setCategories] = useState<string[]>([]);
+  const [newCategory, setNewCategory] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api.get<StockItem[]>(`/stock${showInactive ? "?all=1" : ""}`).then(setItems).catch((e) => setError(errorMessage(e)));
   }, [showInactive]);
   useEffect(load, [load]);
+  const loadCategories = useCallback(() => {
+    api.get<string[]>("/stock/categories").then(setCategories).catch((e) => setError(errorMessage(e)));
+  }, []);
+  useEffect(loadCategories, [loadCategories]);
+
+  async function addCategory() {
+    const name = (newCategory ?? "").trim();
+    if (!name) return;
+    setBusy(true);
+    setFormError("");
+    try {
+      const res = await api.post<{ name: string; categories: string[] }>("/stock/categories", { name });
+      setCategories(res.categories);
+      setForm((f) => ({ ...f, category: res.name }));
+      setNewCategory(null);
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function openEdit(item: StockItem | "new") {
     setEditing(item);
     setAdjusting(null);
     setHistory(null);
     setFormError("");
+    setNewCategory(null);
     if (item === "new") {
       setForm(EMPTY);
       setActive(true);
@@ -87,6 +111,7 @@ export default function InventoryPage() {
       }
       setEditing(null);
       load();
+      loadCategories();
     } catch (err) {
       setFormError(errorMessage(err));
     } finally {
@@ -153,7 +178,36 @@ export default function InventoryPage() {
           <h2 className="font-display font-bold">{editing === "new" ? "New stock item" : `Edit ${editing.name}`}</h2>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2"><label className="label">Name</label><input className="input" value={form.name} onChange={set("name")} required maxLength={150} /></div>
-            <div><label className="label">Category</label><input className="input" value={form.category} onChange={set("category")} required maxLength={50} list="cats" /></div>
+            <div>
+              <label className="label">Category</label>
+              {newCategory === null ? (
+                <div className="flex gap-2">
+                  <select className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} required>
+                    <option value="">Choose a category…</option>
+                    {(categories.includes(form.category) || !form.category ? categories : [form.category, ...categories]).map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  {isAdmin && (
+                    <button type="button" className="btn-secondary px-3 text-lg leading-none" title="Add a new category" aria-label="Add a new category" onClick={() => setNewCategory("")}>+</button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    className="input" autoFocus maxLength={50} placeholder="New category name"
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") { e.preventDefault(); addCategory(); }
+                      if (e.key === "Escape") setNewCategory(null);
+                    }}
+                  />
+                  <button type="button" className="btn-primary" disabled={busy || !newCategory.trim()} onClick={addCategory}>Add</button>
+                  <button type="button" className="btn-secondary" onClick={() => setNewCategory(null)}>Cancel</button>
+                </div>
+              )}
+            </div>
             <div><label className="label">Code / SKU (optional)</label><input className="input" value={form.sku} onChange={set("sku")} maxLength={50} /></div>
             <div><label className="label">Selling price (Rs.)</label><input className="input text-right" inputMode="decimal" value={form.price} onChange={set("price")} required /></div>
             <div><label className="label">Cost price (Rs.)</label><input className="input text-right" inputMode="decimal" value={form.cost} onChange={set("cost")} /></div>
@@ -166,7 +220,6 @@ export default function InventoryPage() {
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (can be sold)</label>
             )}
           </div>
-          <datalist id="cats">{[...new Set((items ?? []).map((i) => i.category))].map((c) => <option key={c} value={c} />)}</datalist>
           {formError && <p className="text-sm text-red-700">{formError}</p>}
           <div className="flex gap-2">
             <button className="btn-primary" disabled={busy}>Save</button>

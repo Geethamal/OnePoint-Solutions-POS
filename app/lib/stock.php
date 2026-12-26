@@ -164,3 +164,39 @@ function stock_movements(int $id): array
     $stmt->execute([$id]);
     return $stmt->fetchAll();
 }
+
+/**
+ * Stock categories: the ones added with the "+" button (kept in settings) plus any
+ * already used by stock items, without repeats (case ignored), sorted.
+ */
+function stock_categories(): array
+{
+    $used = db()->query('SELECT DISTINCT category FROM stock_items')->fetchAll(PDO::FETCH_COLUMN);
+    $all = [];
+    foreach (array_merge(get_setting('stock_categories') ?? [], $used) as $c) {
+        $c = trim((string) $c);
+        if ($c !== '' && !isset($all[mb_strtolower($c)])) {
+            $all[mb_strtolower($c)] = $c;
+        }
+    }
+    natcasesort($all);
+    return array_values($all);
+}
+
+function add_stock_category(array $in, array $user): array
+{
+    $name = v_str($in['name'] ?? null, 'Category', 1, 50);
+    $existing = array_filter(stock_categories(), fn ($c) => mb_strtolower($c) === mb_strtolower($name));
+    if ($existing) {
+        // Already there: just hand back the existing spelling.
+        return ['name' => array_values($existing)[0], 'categories' => stock_categories()];
+    }
+    $saved = get_setting('stock_categories') ?? [];
+    if (count($saved) >= 200) {
+        invalid('name', 'There are too many categories. Remove some unused ones first.');
+    }
+    $saved[] = $name;
+    save_setting('stock_categories', $saved, (int) $user['id']);
+    audit('stock_category_added', 'setting', null, ['name' => $name]);
+    return ['name' => $name, 'categories' => stock_categories()];
+}
