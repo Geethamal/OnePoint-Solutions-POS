@@ -17,18 +17,22 @@ type Method = "cash" | "card" | "bank";
 /**
  * Build a new invoice or quotation. All totals shown here come from the server.
  * old = an admin entering an old paper/PDF bill: its own number and date, typed items only.
+ * edit = an admin changing an open quotation: starts from its saved lines, which keep their quoted prices.
  */
-export function DocumentEditor({ type, old = false }: { type: DocType; old?: boolean }) {
+export function DocumentEditor({ type, old = false, edit }: { type: DocType; old?: boolean; edit?: Doc }) {
   const router = useRouter();
   const { user } = useAuth();
   const { settings, error: settingsError } = useSettings();
   const [oldNumber, setOldNumber] = useState("");
   const [oldDate, setOldDate] = useState(() => isoDate());
 
-  const [lines, setLines] = useState<{ key: number; input: LineInput }[]>([]);
-  const nextKey = useRef(1);
+  const [lines, setLines] = useState<{ key: number; input: LineInput }[]>(() =>
+    (edit?.lines ?? []).map((l, i) => ({ key: i + 1, input: { kind: "keep", line_id: l.id, quantity: l.quantity } })),
+  );
+  const nextKey = useRef((edit?.lines.length ?? 0) + 1);
   // "New invoice/quotation for this customer" on the Customers page leaves the customer in sessionStorage.
   const [customer, setCustomer] = useState<CustomerInput>(() => {
+    if (edit) return { name: edit.customer_name ?? "", phone: edit.customer_phone ?? "", address: edit.customer_address ?? "" };
     if (typeof window === "undefined") return NO_CUSTOMER;
     try {
       const saved = JSON.parse(sessionStorage.getItem(PREFILL_KEY) ?? "null");
@@ -38,11 +42,13 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
     }
   });
   useEffect(() => sessionStorage.removeItem(PREFILL_KEY), []);
-  const [notes, setNotes] = useState("");
-  const [discount, setDiscount] = useState("");
+  const [notes, setNotes] = useState(edit?.notes ?? "");
+  const [discount, setDiscount] = useState(edit && edit.discount_cents > 0 ? (edit.discount_cents / 100).toFixed(2) : "");
   const [paid, setPaid] = useState("");
   const [method, setMethod] = useState<Method>("cash");
-  const [validUntil, setValidUntil] = useState(() => (old ? "" : isoDate(new Date(Date.now() + 14 * 86400000))));
+  const [validUntil, setValidUntil] = useState(() =>
+    edit ? (edit.valid_until ?? "").slice(0, 10) : old ? "" : isoDate(new Date(Date.now() + 14 * 86400000)),
+  );
 
   const [result, setResult] = useState<{ key: string; preview: Preview | null; error: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -60,7 +66,7 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
     if (!canPreview) return;
     const t = setTimeout(() => {
       api
-        .post<Preview>("/documents/preview", { lines: inputs, discount_cents: discountCents })
+        .post<Preview>("/documents/preview", { lines: inputs, discount_cents: discountCents, quotation_id: edit?.id })
         .then((p) => setResult({ key: previewKey, preview: p, error: "" }))
         .catch((e) => setResult({ key: previewKey, preview: null, error: errorMessage(e) }));
     }, 250);
@@ -113,6 +119,11 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
       body.valid_until = validUntil;
     }
     try {
+      if (edit) {
+        await api.put<Doc>(`/quotations/${edit.id}`, body);
+        router.push(`/quotations/view?id=${edit.id}&new=1`);
+        return;
+      }
       const doc = await api.post<Doc>(`${type === "invoice" ? "/invoices" : "/quotations"}${old ? "/old" : ""}`, body);
       router.push(`/${type === "invoice" ? "invoices" : "quotations"}/view?id=${doc.id}&new=1`);
     } catch (e) {
@@ -124,13 +135,23 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
   if (settingsError) return <p className="text-red-700">{settingsError}</p>;
   if (!settings) return <p className="text-gray-500">Loading…</p>;
   if (old && user?.role !== "admin") return <p className="text-red-700">Only an admin can enter old bills.</p>;
+  if (edit && user?.role !== "admin") return <p className="text-red-700">Only an admin can edit quotations.</p>;
 
   const word = type === "invoice" ? "invoice" : "quotation";
   const nextNumber = settings.sequences?.[type];
 
   return (
     <div className="space-y-4">
-      <h1 className="font-display text-2xl font-bold">{old ? `Enter old ${word}` : `New ${word}`}</h1>
+      <h1 className="font-display text-2xl font-bold">
+        {edit ? `Edit quotation ${edit.number}` : old ? `Enter old ${word}` : `New ${word}`}
+      </h1>
+
+      {edit && (
+        <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+          Lines already on the quotation keep their quoted price; you can change their quantity or remove them.
+          To change a price, remove the line and add it again. The number and date stay the same.
+        </p>
+      )}
 
       {old && (
         <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
@@ -139,7 +160,7 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
         </p>
       )}
 
-      {!old && settings.prices_are_examples && (
+      {!old && !edit && settings.prices_are_examples && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           The price list still has <b>example prices</b>. An admin should set the real prices in Settings.
         </p>
@@ -271,7 +292,7 @@ export function DocumentEditor({ type, old = false }: { type: DocType; old?: boo
 
             {saveError && <p className="rounded-md bg-red-50 p-2 text-sm text-red-700" role="alert">{saveError}</p>}
             <button type="button" className="btn-primary w-full py-3 text-base" disabled={!canSave} onClick={save}>
-              {saving ? "Saving…" : `Save ${old ? "old " : ""}${word}`}
+              {saving ? "Saving…" : edit ? "Save changes" : `Save ${old ? "old " : ""}${word}`}
             </button>
           </div>
         </div>

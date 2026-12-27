@@ -13,8 +13,23 @@ import { StatusBadge } from "./DocTable";
 import { PrintA4 } from "./PrintA4";
 import { PrintReceipt } from "./PrintReceipt";
 
+/**
+ * The name the browser suggests when the bill is saved as a PDF: "INV-00127 - Customer".
+ * It comes from the page title, so the title is changed while the print window is open.
+ */
+export function pdfName(doc: Doc): string {
+  const customer = (doc.customer_name ?? "")
+    .replace(/[^\p{L}\p{M}\p{N} .,&'()-]+/gu, " ") // letters (any language), digits and a few safe marks only
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+  return `${doc.type === "invoice" ? "INV" : "QUO"}-${doc.number}${customer ? ` - ${customer}` : ""}`;
+}
+
 /** Print using the A4 design or the 80 mm receipt. */
-function printAs(kind: "a4" | "receipt") {
+function printAs(kind: "a4" | "receipt", fileName: string) {
+  const oldTitle = document.title;
+  document.title = fileName;
   const style = document.createElement("style");
   style.textContent = kind === "a4" ? "@page { size: A4; margin: 0; }" : "@page { size: 80mm auto; margin: 0; }";
   document.head.appendChild(style);
@@ -22,6 +37,7 @@ function printAs(kind: "a4" | "receipt") {
   const cleanup = () => {
     style.remove();
     delete document.body.dataset.print;
+    document.title = oldTitle;
     window.removeEventListener("afterprint", cleanup);
   };
   window.addEventListener("afterprint", cleanup);
@@ -38,6 +54,7 @@ export function DocumentView({ type }: { type: DocType }) {
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [error, setError] = useState("");
+  const [pdfHint, setPdfHint] = useState(false);
   const [panel, setPanel] = useState<"none" | "pay" | "void" | "convert" | "unpaid" | "undo" | "link">("none");
   const [paidOn, setPaidOn] = useState(() => isoDate());
   const [undoId, setUndoId] = useState<number | null>(null);
@@ -128,6 +145,11 @@ export function DocumentView({ type }: { type: DocType }) {
   const isAdmin = user?.role === "admin";
   const canPay = isInvoice && doc.status === "unpaid";
   const activePayments = doc.payments.filter((p) => !p.undone_at);
+  // Browsers can only make a PDF through the print window: show how, then open it.
+  const downloadPdf = () => {
+    setPdfHint(true);
+    setTimeout(() => printAs("a4", pdfName(doc)), 50);
+  };
   const openPanel = (p: typeof panel) => {
     setActionError("");
     setReason("");
@@ -140,8 +162,12 @@ export function DocumentView({ type }: { type: DocType }) {
         <h1 className="font-display text-2xl font-bold">{isInvoice ? "Invoice" : "Quotation"} {doc.number}</h1>
         <StatusBadge status={doc.status} />
         <div className="flex-1" />
-        <button className="btn-primary" onClick={() => printAs("a4")}>Print A4</button>
-        <button className="btn-secondary" onClick={() => printAs("receipt")}>Print receipt</button>
+        <button className="btn-primary" onClick={() => printAs("a4", pdfName(doc))}>Print A4</button>
+        <button className="btn-secondary" onClick={downloadPdf}>Download PDF</button>
+        <button className="btn-secondary" onClick={() => printAs("receipt", pdfName(doc))}>Print receipt</button>
+        {!isInvoice && doc.status === "open" && isAdmin && (
+          <Link className="btn-secondary" href={`/quotations/edit?id=${doc.id}`}>Edit</Link>
+        )}
         {canPay && <button className="btn-secondary" onClick={() => openPanel("pay")}>Record payment</button>}
         {canPay && isAdmin && (
           <button className="btn-secondary" onClick={() => { openPanel("pay"); setAmount((doc.balance_cents / 100).toFixed(2)); }}>
@@ -162,6 +188,12 @@ export function DocumentView({ type }: { type: DocType }) {
 
       <div className="no-print space-y-2">
         {justSaved && <p className="rounded-md bg-green-50 p-3 text-sm font-semibold text-green-800">Saved.</p>}
+        {pdfHint && (
+          <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+            To download: in the print window choose <strong>Save as PDF</strong> as the printer (Destination), then Save.
+            The file is named <strong>{pdfName(doc)}.pdf</strong>. On a phone: Share → Print, then Share → Save to Files.
+          </p>
+        )}
         {isInvoice && doc.change_cents > 0 && justSaved && (
           <p className="rounded-md bg-green-100 p-3 text-lg font-bold text-green-900">Change to give: {rs(doc.change_cents)}</p>
         )}

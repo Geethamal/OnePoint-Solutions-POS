@@ -45,6 +45,8 @@ export type LineInput =
   | { kind: "lamination"; size: string; quantity: number }
   | { kind: "leaflet"; size: "A5" | "A4" | "Custom"; custom_size?: string; unit_price_cents?: number; price_by?: "unit" | "total"; total_cents?: number; show_unit_price?: boolean; sides: "single" | "double"; colour: "bw" | "colour"; quantity: number }
   | { kind: "item"; stock_item_id: number; quantity: number }
+  /** A line already on the quotation being edited: kept at its quoted price (only the quantity can change). */
+  | { kind: "keep"; line_id: number; quantity: number }
   | { kind: "custom"; description: string; category: string; unit_price_cents?: number; price_by?: "unit" | "total"; total_cents?: number; show_unit_price?: boolean; quantity: number };
 
 export interface PricedLine {

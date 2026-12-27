@@ -158,10 +158,42 @@ function typed_price(array $in, int $qty, string $label): array
 }
 
 /**
+ * A saved quotation line kept while editing: same description and price as quoted, only the quantity may change.
+ * Unit price lines: total = unit x quantity. Lines typed as a total keep that total (unit = total / quantity).
+ * @param array $kept the quotation's saved lines, by line id
+ */
+function keep_line(array $in, array $kept): array
+{
+    $id = v_int($in['line_id'] ?? null, 'Line', 1, PHP_INT_MAX);
+    $saved = $kept[$id] ?? invalid('Lines', 'This line is not on the quotation being edited. Reload the page.');
+    $qty = v_int($in['quantity'] ?? null, 'Quantity', 1, MAX_QUANTITY);
+    if ($saved['price_by'] === 'total') {
+        $total = (int) $saved['line_total_cents'];
+        $unit = intdiv(2 * $total + $qty, 2 * $qty);   // total / qty, rounded half up
+    } else {
+        $unit = (int) $saved['unit_price_cents'];
+        $total = $unit * $qty;
+    }
+    return [
+        'kind'             => $saved['kind'],
+        'category'         => $saved['category'],
+        'description'      => $saved['description'],
+        'options'          => is_string($saved['options']) ? json_decode($saved['options'], true) : $saved['options'],
+        'quantity'         => $qty,
+        'unit_price_cents' => $unit,
+        'price_by'         => $saved['price_by'],
+        'show_unit_price'  => (bool) $saved['show_unit_price'],
+        'line_total_cents' => $total,
+        'stock_item_id'    => $saved['stock_item_id'] === null ? null : (int) $saved['stock_item_id'],
+        'kept'             => true,
+    ];
+}
+
+/**
  * Price a whole invoice/quotation.
  * @return array ['lines' => [...], 'subtotal_cents', 'discount_cents', 'total_cents']
  */
-function price_document(array $lines, mixed $discount, array $prices, callable $findStock): array
+function price_document(array $lines, mixed $discount, array $prices, callable $findStock, array $kept = []): array
 {
     if (!array_is_list($lines) || count($lines) === 0) {
         invalid('Lines', 'Add at least one item.');
@@ -177,7 +209,8 @@ function price_document(array $lines, mixed $discount, array $prices, callable $
             invalid('Lines', 'Line ' . ($i + 1) . ' is not valid.');
         }
         try {
-            $p = price_line($line, $prices, $findStock);
+            // "keep" = a line already on the quotation being edited: copied at its quoted price.
+            $p = ($line['kind'] ?? null) === 'keep' ? keep_line($line, $kept) : price_line($line, $prices, $findStock);
         } catch (ApiError $e) {
             // Say which line has the problem.
             throw new ApiError($e->status, 'Line ' . ($i + 1) . ': ' . $e->getMessage(), $e->fields);

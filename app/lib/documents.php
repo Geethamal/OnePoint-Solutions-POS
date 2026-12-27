@@ -55,10 +55,93 @@ function set_sequences(array $in, array $user): array
     return get_sequences();
 }
 
-/** Price lines without saving anything: used to show totals while the cashier builds a bill. */
-function preview_document(array $in): array
+/**
+ * Price lines without saving anything: used to show totals while the cashier builds a bill.
+ * $kept: the lines of a quotation being edited (see kept_lines_for), so "keep" lines can be priced.
+ */
+function preview_document(array $in, array $kept = []): array
 {
-    return price_document($in['lines'] ?? [], $in['discount_cents'] ?? 0, get_prices(), 'find_stock');
+    return price_document($in['lines'] ?? [], $in['discount_cents'] ?? 0, get_prices(), 'find_stock', $kept);
+}
+
+/** The saved lines of the open quotation named by $in['quotation_id'] (by line id), or [] if none is named. */
+function kept_lines_for(array $in): array
+{
+    if (!isset($in['quotation_id'])) {
+        return [];
+    }
+    $id = v_int($in['quotation_id'], 'Quotation', 1, PHP_INT_MAX);
+    $stmt = db()->prepare("SELECT status FROM documents WHERE id = ? AND type = 'quotation'");
+    $stmt->execute([$id]);
+    $status = $stmt->fetchColumn();
+    if ($status === false) {
+        throw new ApiError(404, 'Quotation not found.');
+    }
+    if ($status !== 'open') {
+        throw new ApiError(409, 'This quotation has been converted to an invoice and can no longer be edited.');
+    }
+    $kept = [];
+    foreach (fetch_lines($id) as $l) {
+        $kept[(int) $l['id']] = $l;
+    }
+    return $kept;
+}
+
+/**
+ * Admin only: change an open quotation (lines, discount, customer, notes, valid until). Number and date stay.
+ * Lines already on it keep their quoted price ("keep" lines); new lines use today's price list.
+ * The old version is written to the audit log.
+ */
+function update_quotation(int $id, array $in, array $user): array
+{
+    $meta = customer_fields($in);
+    transaction(function (PDO $pdo) use ($id, $in, $meta, $user) {
+        $stmt = $pdo->prepare("SELECT * FROM documents WHERE id = ? AND type = 'quotation' FOR UPDATE");
+        $stmt->execute([$id]);
+        $quote = $stmt->fetch() ?: throw new ApiError(404, 'Quotation not found.');
+        if ($quote['status'] !== 'open') {
+            throw new ApiError(409, 'This quotation has been converted to an invoice and can no longer be edited.');
+        }
+        $oldLines = fetch_lines($id);
+        $kept = [];
+        foreach ($oldLines as $l) {
+            $kept[(int) $l['id']] = $l;
+        }
+        $priced = preview_document($in, $kept);
+        $validUntil = isset($in['valid_until']) && $in['valid_until'] !== ''
+            ? v_date($in['valid_until'], 'Valid until')
+            : $quote['valid_until'];
+        // Same rule as new bills: only a quotation made today (not an old bill) updates the customer's saved details.
+        $madeToday = $quote['entered_at'] === null && substr((string) $quote['created_at'], 0, 10) === date('Y-m-d');
+        $customerId = link_customer($meta, (int) $user['id'], $madeToday);
+
+        $pdo->prepare('UPDATE documents SET customer_name = ?, customer_phone = ?, customer_address = ?, customer_id = ?,
+                           notes = ?, subtotal_cents = ?, discount_cents = ?, total_cents = ?, valid_until = ?
+                       WHERE id = ?')
+            ->execute([$meta['customer_name'], $meta['customer_phone'], $meta['customer_address'] ?? null, $customerId,
+                       $meta['notes'], $priced['subtotal_cents'], $priced['discount_cents'], $priced['total_cents'],
+                       $validUntil, $id]);
+        // Quotation lines are replaced; the previous lines are kept in the audit log below.
+        $pdo->prepare('DELETE FROM document_lines WHERE document_id = ?')->execute([$id]);
+        insert_lines($id, $priced['lines']);
+
+        audit('quotation_edited', 'document', $id, [
+            'number'          => $quote['number'],
+            'old_total_cents' => (int) $quote['total_cents'],
+            'new_total_cents' => $priced['total_cents'],
+            'old_discount_cents' => (int) $quote['discount_cents'],
+            'old_customer'    => $quote['customer_name'],
+            'old_lines'       => array_map(fn ($l) => [$l['description'], (int) $l['quantity'], (int) $l['line_total_cents']], $oldLines),
+        ]);
+        // New typed prices and discounts are logged like on a new bill (kept lines were logged when first added).
+        $new = $priced;
+        $new['lines'] = array_values(array_filter($priced['lines'], fn ($l) => empty($l['kept'])));
+        if ((int) $quote['discount_cents'] === $priced['discount_cents']) {
+            $new['discount_cents'] = 0;
+        }
+        audit_sensitive_lines($id, $quote['number'], $new);
+    });
+    return get_document('quotation', $id);
 }
 
 function customer_fields(array $in): array

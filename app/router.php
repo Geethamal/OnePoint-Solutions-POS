@@ -45,7 +45,7 @@ function routes(): array
 
         // --- Invoices & quotations ---
         ['POST', '/documents/import', fn () => import_old_documents(body(), require_admin())],
-        ['POST', '/documents/preview', function () { require_login(); return preview_document(body()); }],
+        ['POST', '/documents/preview', function () { require_login(); $in = body(); return preview_document($in, kept_lines_for($in)); }],
 
         ['GET',  '/invoices', function () { require_login(); return list_documents('invoice'); }],
         ['POST', '/invoices', fn () => create_invoice(body(), require_login())],
@@ -60,6 +60,7 @@ function routes(): array
         ['POST', '/quotations', fn () => create_quotation(body(), require_login())],
         ['POST', '/quotations/old', fn () => enter_old_document('quotation', body(), require_admin())],
         ['GET',  '/quotations/{id}', function (int $id) { require_login(); return get_document('quotation', $id); }],
+        ['PUT',  '/quotations/{id}', fn (int $id) => update_quotation($id, body(), require_admin())],
         ['POST', '/quotations/{id}/link', fn (int $id) => link_quotation($id, body(), require_admin())],
         ['POST', '/quotations/{id}/convert', fn (int $id) => convert_quotation($id, body(), require_login())],
 

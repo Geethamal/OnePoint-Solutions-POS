@@ -553,6 +553,54 @@ check('running it again finds nothing more to do', $s === 200 && $again['bills_l
 [$s, $q] = $admin->call('GET', '/invoices?q=' . urlencode('1 Main St'));
 check('invoice search also searches the address', $s === 200 && in_array($c1['id'], array_column($q, 'id'), true));
 
+echo "Edit quotation (admin)\n";
+[$s, $eq] = $cash->call('POST', '/quotations', ['customer_name' => 'Edit Me', 'notes' => 'first', 'lines' => [
+    ['kind' => 'lamination', 'size' => 'A4', 'quantity' => 2],
+    ['kind' => 'custom', 'description' => 'Banner', 'category' => 'Banners', 'price_by' => 'total', 'total_cents' => 100000, 'quantity' => 3],
+]]);
+$lamUnit = $eq['lines'][0]['unit_price_cents'] ?? 0;
+[$l1, $l2] = [$eq['lines'][0]['id'] ?? 0, $eq['lines'][1]['id'] ?? 0];
+[, $set] = $admin->call('GET', '/settings');
+$prices = $set['prices'];
+$newPrices = $prices;
+$newPrices['lamination']['A4'] += 5000;   // the price list goes up after the quotation was made
+[$s] = $admin->call('PUT', '/settings/prices', $newPrices);
+check('price list changed for the edit test', $s === 200);
+$editBody = ['customer_name' => 'Edited Ltd', 'notes' => 'second', 'valid_until' => date('Y-m-d', strtotime('+30 days')),
+    'discount_cents' => 1000, 'lines' => [
+        ['kind' => 'keep', 'line_id' => $l1, 'quantity' => 4],
+        ['kind' => 'keep', 'line_id' => $l2, 'quantity' => 4],
+        ['kind' => 'lamination', 'size' => 'A4', 'quantity' => 1],
+    ]];
+[$s] = $cash->call('PUT', "/quotations/{$eq['id']}", $editBody);
+check('cashier cannot edit a quotation (403)', $s === 403);
+[$s, $pv] = $admin->call('POST', '/documents/preview', $editBody + ['quotation_id' => $eq['id']]);
+check('preview of an edit prices kept lines at the quoted price', $s === 200
+    && $pv['lines'][0]['unit_price_cents'] === $lamUnit && $pv['lines'][2]['unit_price_cents'] === $lamUnit + 5000, $pv);
+[$s, $ed] = $admin->call('PUT', "/quotations/{$eq['id']}", $editBody);
+$el = $ed['lines'] ?? [];
+check('admin edits: kept line at quoted price, new line at today\'s price', $s === 200
+    && $el[0]['unit_price_cents'] === $lamUnit && $el[0]['line_total_cents'] === $lamUnit * 4
+    && $el[2]['unit_price_cents'] === $lamUnit + 5000, $ed);
+check('typed total kept when quantity changes (1,000.00 for 4)', ($el[1]['line_total_cents'] ?? 0) === 100000
+    && $el[1]['unit_price_cents'] === 25000 && $el[1]['description'] === 'Banner', $el);
+check('edit keeps number, changes customer/notes/discount/total', $ed['number'] === $eq['number']
+    && $ed['customer_name'] === 'Edited Ltd' && $ed['notes'] === 'second' && $ed['discount_cents'] === 1000
+    && $ed['total_cents'] === $lamUnit * 5 + 5000 + 100000 - 1000 && $ed['status'] === 'open', $ed);
+$admin->call('PUT', '/settings/prices', $prices);
+[$s] = $admin->call('PUT', "/quotations/{$eq['id']}", ['lines' => [['kind' => 'keep', 'line_id' => $l1, 'quantity' => 1]]]);
+check('old line ids are gone after an edit (422)', $s === 422);
+[$s] = $cash->call('POST', '/quotations', ['lines' => [['kind' => 'keep', 'line_id' => $el[0]['id'] ?? 0, 'quantity' => 1]]]);
+check('a "keep" line on a new quotation is refused (422)', $s === 422);
+[$s] = $cash->call('POST', '/invoices', ['lines' => [['kind' => 'keep', 'line_id' => $el[0]['id'] ?? 0, 'quantity' => 1]]]);
+check('a "keep" line on an invoice is refused (422)', $s === 422);
+[$s, $ec] = $cash->call('POST', "/quotations/{$eq['id']}/convert", []);
+check('edited quotation converts at the edited prices', $s === 200 && $ec['total_cents'] === $ed['total_cents'], $ec);
+[$s] = $admin->call('PUT', "/quotations/{$eq['id']}", $editBody);
+check('a converted quotation cannot be edited (409)', $s === 409);
+[$s] = $admin->call('PUT', "/quotations/{$ec['id']}", $editBody);
+check('an invoice cannot be edited through the quotation route (404)', $s === 404);
+
 echo "Logout and lockout\n";
 $cash->call('POST', '/auth/logout');
 [$s] = $cash->call('GET', '/invoices');
